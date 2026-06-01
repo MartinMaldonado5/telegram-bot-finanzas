@@ -1,6 +1,13 @@
 import os
 import logging
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+
+# Zona horaria de Lima, Perú (UTC-5)
+TZ_LIMA = timezone(timedelta(hours=-5))
+
+def obtener_fecha_hora_lima() -> datetime:
+    return datetime.now(TZ_LIMA)
+
 from typing import Optional, List
 import httpx
 import random
@@ -166,7 +173,7 @@ async def crear_transaccion(trans: Transaction, usuario=Depends(obtener_usuario_
     uid = usuario["uid"]
     fecha_str = trans.fecha
     if not fecha_str:
-        fecha_str = datetime.now().strftime("%Y-%m-%d")
+        fecha_str = obtener_fecha_hora_lima().strftime("%Y-%m-%d")
     
     doc_data = {
         "monto": trans.monto,
@@ -174,7 +181,7 @@ async def crear_transaccion(trans: Transaction, usuario=Depends(obtener_usuario_
         "categoria": trans.categoria,
         "descripcion": trans.descripcion,
         "fecha": fecha_str,
-        "fecha_registro": datetime.now().isoformat()
+        "fecha_registro": obtener_fecha_hora_lima().isoformat()
     }
     
     try:
@@ -286,7 +293,7 @@ async def generar_codigo_telegram(usuario=Depends(obtener_usuario_actual)):
     try:
         await db.collection("codigos_telegram").document(codigo).set({
             "uid": uid,
-            "creado": datetime.now().isoformat(),
+            "creado": obtener_fecha_hora_lima().isoformat(),
             "displayName": usuario.get("name", "Usuario")
         })
         return {"codigo": codigo}
@@ -497,7 +504,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
             
         fecha_str = fecha
         if not fecha_str:
-            fecha_str = datetime.now().strftime("%Y-%m-%d")
+            fecha_str = obtener_fecha_hora_lima().strftime("%Y-%m-%d")
             
         doc_data = {
             "monto": monto,
@@ -505,7 +512,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
             "categoria": cat_clean,
             "descripcion": descripcion,
             "fecha": fecha_str,
-            "fecha_registro": datetime.now().isoformat()
+            "fecha_registro": obtener_fecha_hora_lima().isoformat()
         }
         
         try:
@@ -664,11 +671,38 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     if not gemini_key:
         return "⚠️ Error de configuración: La clave GEMINI_API_KEY no está configurada en el servidor. Por favor añádela en Google Cloud Run."
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key={gemini_key}"
-    fecha_hoy = datetime.now().strftime("%Y-%m-%d")
+    ahora_lima = obtener_fecha_hora_lima()
+    fecha_hoy = ahora_lima.strftime("%Y-%m-%d")
+    hora_actual = ahora_lima.strftime("%H:%M:%S")
+    
+    dias_semana = {
+        "Monday": "Lunes", "Tuesday": "Martes", "Wednesday": "Miércoles",
+        "Thursday": "Jueves", "Friday": "Viernes", "Saturday": "Sábado", "Sunday": "Domingo"
+    }
+    dia_nombre = dias_semana.get(ahora_lima.strftime("%A"), ahora_lima.strftime("%A"))
+    
+    meses = {
+        1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril", 5: "Mayo", 6: "Junio",
+        7: "Julio", 8: "Agosto", 9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre"
+    }
+    mes_nombre = meses.get(ahora_lima.month, str(ahora_lima.month))
+    
+    ayer_lima = (ahora_lima - timedelta(days=1)).strftime("%Y-%m-%d")
+    anteayer_lima = (ahora_lima - timedelta(days=2)).strftime("%Y-%m-%d")
     
     prompt_sistema = f"""Eres un asesor financiero experto y sumamente amigable.
     Tu labor es procesar los mensajes de tu usuario, entender sus intenciones y ayudarle a gestionar sus finanzas usando tus herramientas de Firestore de forma impecable.
+    
+    CONTEXTO DE TIEMPO Y FECHA ACTUAL EN LIMA, PERÚ (UTC-5):
+    - Fecha de hoy: {fecha_hoy}
+    - Hora actual: {hora_actual}
+    - Día de la semana: {dia_nombre}
+    - Mes actual: {mes_nombre}
+    
+    GUÍA PARA FECHAS RELATIVAS:
+    - Si el usuario menciona 'hoy', la fecha correspondiente es: {fecha_hoy}
+    - Si el usuario menciona 'ayer', la fecha correspondiente es estrictamente: {ayer_lima}
+    - Si el usuario menciona 'anteayer', la fecha correspondiente es estrictamente: {anteayer_lima}
     
     Reglas:
     1. Si el usuario te indica un gasto, egreso, ingreso, abono o ganancia, debes llamar a la herramienta 'registrar_transaccion'.
@@ -678,9 +712,8 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     5. Si el usuario pregunta por transacciones de una categoría específica (ej: 'cuánto gasté en comida', 'mis gastos de transporte'), llama a 'buscar_transacciones_por_categoria'.
     6. Si el usuario pide un desglose, resumen por categorías, o quiere saber en qué gasta más, llama a 'obtener_resumen_por_categorias'.
     7. Responde con un tono motivador, profesional y cercano, resumiendo el resultado de la acción que tomaste de forma amigable.
-    8. Fecha actual de referencia: {fecha_hoy}. Si dice 'ayer' o 'anteayer', calcula la fecha respecto a esta referencia.
-    9. MEMORIA CONVERSACIONAL: Tienes acceso a los últimos mensajes de la conversación actual. Si el usuario te envía un dato faltante (como el monto o la categoría) en respuesta a una pregunta tuya o en un mensaje separado, debes unir ese dato con el contexto de los mensajes anteriores en la historia para deducir los parámetros y completar la transacción llamando a 'registrar_transaccion'. No le pidas datos al usuario si ya fueron provistos en mensajes anteriores.
-    10. IMPORTANTE: Elige la herramienta MÁS ESPECÍFICA para cada consulta. No uses herramientas genéricas cuando existe una específica.
+    8. MEMORIA CONVERSACIONAL: Tienes acceso a los últimos mensajes de la conversación actual. Si el usuario te envía un dato faltante (como el monto o la categoría) en respuesta a una pregunta tuya o en un mensaje separado, debes unir ese dato con el contexto de los mensajes anteriores en la historia para deducir los parámetros y completar la transacción llamando a 'registrar_transaccion'. No le pidas datos al usuario si ya fueron provistos en mensajes anteriores.
+    9. IMPORTANTE: Elige la herramienta MÁS ESPECÍFICA para cada consulta. No uses herramientas genéricas cuando existe una específica.
     """
 
     # Definición de herramientas en formato OpenAPI para la API REST de Gemini
@@ -837,7 +870,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                             tipo = args.get("tipo", "egreso").lower()
                             categoria = args.get("categoria", "Otros")
                             descripcion = args.get("descripcion", "")
-                            fecha = args.get("fecha", datetime.now().strftime("%Y-%m-%d"))
+                            fecha = args.get("fecha", obtener_fecha_hora_lima().strftime("%Y-%m-%d"))
                             
                             emoji_tipo = "💵" if tipo == "ingreso" else "💸"
                             tipo_label = "Ingreso" if tipo == "ingreso" else "Egreso"
