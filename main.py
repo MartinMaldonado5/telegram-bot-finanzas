@@ -848,7 +848,8 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                                            f"🏷️ *Categoría:* {categoria}\n" \
                                            f"💬 *Detalle:* {descripcion or 'Sin descripción'}\n" \
                                            f"📅 *Fecha:* {fecha}\n\n" \
-                                           f"🤖 _¡Tu panel web ya está actualizado en tiempo real!_"
+                                           f"🤖 _¡Tu panel web ya está actualizado en tiempo real!_\n" \
+                                           f"🔗 Visualízalo aquí: https://finanzaslima.online"
                         else:
                             friendly_msg = f"❌ *No se pudo registrar la transacción:*\n\n{result}"
                     
@@ -870,12 +871,14 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                                            f"💵 *Ingresos Totales:* S/. {ingresos:.2f}\n" \
                                            f"💸 *Egresos Totales:* S/. {egresos:.2f}\n" \
                                            f"{emoji_balance} *Saldo Neto:* *S/. {balance_neto:.2f}*\n{alerta}\n" \
-                                           f"🤖 _Consulta detalles en: https://finanzaslima.online_"
+                                           f"🤖 _Visualiza tus gráficos y detalles en: https://finanzaslima.online_"
                         except Exception:
                             friendly_msg = f"📊 *Balance actual:*\n\n{result}"
                             
                     elif name == "listar_movimientos_recientes":
-                        friendly_msg = f"📋 *Tus Movimientos Recientes* 📋\n\n{result}\n\n🤖 _Ver historial completo en la web._"
+                        friendly_msg = f"📋 *Tus Movimientos Recientes* 📋\n\n{result}\n\n" \
+                                       f"🤖 _Ver historial completo en la web._\n" \
+                                       f"🔗 Enlace: https://finanzaslima.online"
                     
                     elif name == "buscar_transaccion_extrema":
                         orden_label = args.get("orden", "mayor")
@@ -894,7 +897,8 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                                            f"💰 *Monto:* {t_monto}\n" \
                                            f"🏷️ *Categoría:* {t_cat}\n" \
                                            f"💬 *Detalle:* {t_desc}\n" \
-                                           f"📅 *Fecha:* {t_fecha}"
+                                           f"📅 *Fecha:* {t_fecha}\n\n" \
+                                           f"🤖 _Visualiza y filtra tus transacciones en: https://finanzaslima.online_"
                         elif result.startswith("VACIO|"):
                             friendly_msg = f"📭 {result.split('|', 1)[1]}"
                         else:
@@ -911,7 +915,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                             friendly_msg = f"🏷️ *Transacciones en '{c_cat}'* 🏷️\n\n" \
                                            f"📊 *Total:* {c_total} en {c_count} movimientos\n\n" \
                                            f"{c_lines}\n\n" \
-                                           f"🤖 _Consulta tu historial completo en la web._"
+                                           f"🤖 _Consulta tu historial completo y gráficos en: https://finanzaslima.online_"
                         elif result.startswith("VACIO|"):
                             friendly_msg = f"📭 {result.split('|', 1)[1]}"
                         else:
