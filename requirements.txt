@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+google-cloud-firestore
+pydantic
+firebase-admin
+google-genai
+google-cloud-speech
+httpx
