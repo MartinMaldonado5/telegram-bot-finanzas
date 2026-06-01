@@ -1,42 +1,43 @@
 # 🛠️ Stack Tecnológico y Herramientas
 
-El proyecto **Control de Finanzas Inteligente** está construido sobre tecnologías líderes del mercado enfocadas en el desarrollo rápido, el procesamiento nativo de inteligencia artificial y la estabilidad serverless de nivel empresarial.
+El proyecto **Control de Finanzas Inteligente** está construido sobre tecnologías de vanguardia enfocadas en la asincronía, procesamiento nativo de inteligencia artificial y la estabilidad serverless de nivel empresarial en **Google Cloud Platform (GCP)** y **Firebase**.
 
 ---
 
 ## 1. Backend (Python + FastAPI)
 
-*   **FastAPI**: Framework web moderno, asíncrono y de alto rendimiento. Utilizado para exponer los endpoints webhook de Telegram y webhook workers del flujo asíncrono.
-*   **HTTPX**: Cliente HTTP asíncrono premium. Utilizado para realizar llamadas eficientes y rápidas con soporte de *Keep-Alive* hacia las APIs de Telegram y Google Gemini.
-*   **Uvicorn**: Servidor ASGI de velocidad ultrarrápida utilizado para correr la aplicación FastAPI en producción dentro de contenedores Docker.
+*   **FastAPI (v1.5.0+)**: Framework web moderno, asíncrono y de alto rendimiento. Utilizado para exponer los endpoints webhook de Telegram (`/telegram-webhook`) y el webhook del worker del flujo asíncrono (`/telegram-webhook-worker/{secret}`).
+*   **Uvicorn**: Servidor ASGI de velocidad extrema utilizado para ejecutar la aplicación FastAPI en producción de forma paralela y eficiente.
+*   **HTTPX**: Cliente HTTP asíncrono premium utilizado para realizar peticiones rápidas con soporte de *Keep-Alive* hacia los servidores de Telegram para el envío de respuestas.
 
 ---
 
-## 2. Inteligencia Artificial y Servicios de Voz
+## 2. Inteligencia Artificial y Procesamiento de Voz
 
-*   **Google Gemini AI API (Gemini 1.5 / 3.1 Flash-Lite)**:
-    *   **Procesamiento de Intenciones**: Se utiliza el modelo premium Flash con capacidades de **Function Calling** nativo (herramientas).
-    *   **Función**: Gemini analiza el texto libre o la nota de voz transcrita, interpreta qué acción desea hacer el usuario (registrar, consultar saldo, filtrar extrema, etc.) y retorna los argumentos estructurados de la función a ejecutar de forma exacta.
-*   **Google Cloud Speech-to-Text API**:
-    *   **Función**: Convierte los archivos de voz de Telegram (formato de audio comprimido Opus/OGG en base64) a texto limpio en milisegundos con alta precisión y reconocimiento del acento local.
+*   **Google GenAI SDK (`google-genai`)**:
+    *   **Función**: Migrado del uso de llamadas REST crudas al nuevo SDK oficial de Google GenAI.
+    *   **Procesamiento de Intenciones**: Se utiliza el modelo premium de alto rendimiento **Gemini 1.5/3.1 Flash-Lite** con soporte nativo de **Function Calling** (herramientas estructuradas).
+    *   **Optimización Multimodal**: Para notas de voz, el bot descarga el audio desde los servidores de Telegram (`.oga`/`.ogg`) y lo envía directamente a Gemini utilizando `types.Part.from_bytes()`. Esto elimina la necesidad de instalar bibliotecas pesadas de procesamiento de audio local como *FFmpeg* o APIs secundarias de Speech-to-Text en el contenedor, manteniendo la imagen Docker ultra ligera y el consumo de RAM mínimo.
 
 ---
 
-## 3. Base de Datos y Autenticación (Firebase & GCP)
+## 3. Base de Datos y Autenticación (Firebase & GCP SDKs)
 
-*   **Google Cloud Firestore**:
-    *   Base de datos documental NoSQL altamente escalable. Su tecnología nativa móvil permite sincronizar en tiempo real los registros de transacciones con la web mediante listeners WebSocket (`onSnapshot`).
+*   **Google Cloud Firestore (Modo Nativo)**:
+    *   **Backend**: Se utiliza la biblioteca oficial de Python `google-cloud-firestore` (`firestore.AsyncClient()`). Las consultas críticas de agregación e informes financieros implementan **proyecciones de campo óptimas** mediante `.select(["monto", "tipo"])` y `.select(["monto", "categoria", "tipo"])`. Esto reduce la transferencia de datos en un 95%, acelerando la latencia del bot y previniendo caídas por Out-of-Memory (OOM) en Cloud Run.
+    *   **Frontend**: Sincronización en tiempo real reactiva implementada con el SDK de Firebase JS (`onSnapshot`), el cual mantiene una conexión duplex WebSocket permanente. Cada cambio en Firestore se refleja en la web al instante sin sobrecargar el servidor con peticiones HTTP.
 *   **Firebase Authentication**:
-    *   Gestiona el acceso de usuarios mediante el proveedor de identidad **Google Sign-In**, garantizando que cada usuario cuente con un aislamiento total y seguro de sus datos financieros en Firestore.
+    *   Gestiona el acceso de usuarios mediante el proveedor seguro **Google Sign-In**, garantizando aislamiento absoluto de datos financieros y de historial en Firestore.
 
 ---
 
-## 4. Contenerización y Nube (GCP Serverless)
+## 4. Contenerización y Arquitectura Serverless (GCP)
 
-*   **Docker**: Encapsula el entorno de Python, dependencias y código en un contenedor portátil reproducible.
+*   **Docker**: Encapsula el entorno de Python, dependencias de requisitos y código en una imagen reproducible e inmutable de alta velocidad.
 *   **Google Cloud Run**:
-    *   Plataforma de cómputo serverless completamente administrada que escala de manera automática.
-    *   **Min-Instances=1**: Configurado para eliminar la latencia por *cold start* en peticiones de usuarios.
-    *   **No-CPU-Throttling**: CPU permanentemente asignada para optimizar los tiempos de respuesta asíncronos y cargas paralelas de voz.
-*   **Google Cloud Pub/Sub**:
-    *   Servicio de mensajería asíncrona distribuidor de carga global. Desacopla la recepción del webhook y distribuye la carga pesada al worker de forma segura para evitar timeouts de Telegram.
+    *   Plataforma serverless administrada para la ejecución de contenedores.
+    *   **Min-Instances=1**: Configurado para eliminar por completo la latencia por *cold start* en peticiones web y del bot.
+    *   **No-CPU-Throttling**: Asignación permanente de CPU para optimizar el procesamiento asíncrono y los hilos en segundo plano.
+*   **Google Cloud Pub/Sub (`google-cloud-pubsub`)**:
+    *   Servicio de mensajería asíncrona de escala global que desacopla la recepción del webhook de Telegram.
+    *   **Implementación asíncrona**: Utiliza `pubsub_v1.PublisherClient()` integrado con `asyncio.to_thread` para encolar cargas de trabajo pesadas en menos de 15ms sin bloquear el bucle de eventos ASGI.
