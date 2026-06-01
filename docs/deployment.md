@@ -72,6 +72,12 @@ gcloud run deploy control-finanzas \
 *   **`--no-cpu-throttling`**: Mantiene la CPU activa continuamente para garantizar que los hilos asíncronos y llamadas en segundo plano no se congelen.
 *   Copia la URL pública generada por Cloud Run (ej: `https://control-finanzas-xxxxx.run.app`).
 
+> [!WARNING]
+> **Compatibilidad con Windows (PowerShell / CMD):**
+> Al desplegar o actualizar variables de entorno en Cloud Run desde la terminal de Windows, es **fundamental** rodear el argumento `--set-env-vars` o `--update-env-vars` con comillas dobles, por ejemplo:
+> `"--set-env-vars GEMINI_API_KEY=...,TELEGRAM_BOT_TOKEN=..."`
+> Si no se usan las comillas, PowerShell puede interpretar la coma como un separador de parámetros de comando y concatenar incorrectamente la clave de Telegram al valor de Gemini como un único string. Esto provocará que falte la variable `TELEGRAM_BOT_TOKEN` y generará un error `401 Unauthorized` en el worker.
+
 ### Paso 4: Crear la Suscripción Push Segura en Pub/Sub (Worker Fix)
 Para proteger el endpoint del worker e impedir que terceros envíen peticiones maliciosas, el backend implementa una validación por **Ruta con Token Secreto**. 
 
