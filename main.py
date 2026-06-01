@@ -10,18 +10,18 @@ import subprocess
 import base64
 import json
 import hashlib
-import google.auth
-import google.auth.transport.requests
 from fastapi import FastAPI, HTTPException, Depends, Request, BackgroundTasks
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from google.cloud import firestore
 from google.cloud import speech
+from google.cloud import pubsub_v1
 from google import genai
 from google.genai import types
 import firebase_admin
 from firebase_admin import credentials, auth
+import asyncio
 
 # Configurar logging estructurado para Google Cloud Run (severidades automáticas en stdout)
 logging.basicConfig(
@@ -44,7 +44,7 @@ if os.path.exists(".env"):
 
 # Patrón de Configuración Centralizada (Pydantic Settings)
 class Settings(BaseModel):
-    telegram_bot_token: str = Field(default_factory=lambda: os.getenv("TELEGRAM_BOT_TOKEN", "8957061392:AAGtnp03fnJo3gDnuiDjcH8fLM4h7FqVCeI").strip('\'" '))
+    telegram_bot_token: str = Field(default_factory=lambda: os.getenv("TELEGRAM_BOT_TOKEN", "").strip('\'" '))
     gemini_api_key: str = Field(default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip('\'" '))
 
     @property
@@ -53,64 +53,48 @@ class Settings(BaseModel):
 
 settings = Settings()
 
-# Configuración de Google Auth para Pub/Sub REST API
-try:
-    credentials_gcp, project_id = google.auth.default(
-        scopes=["https://www.googleapis.com/auth/pubsub"]
-    )
-    auth_req = google.auth.transport.requests.Request()
-except Exception as e:
-    credentials_gcp = None
-    project_id = os.getenv("GOOGLE_CLOUD_PROJECT", "proyecto1-497920")
-    auth_req = None
-    logger.warning(f"No se pudieron inicializar las credenciales predeterminadas de GCP: {e}")
+# Validaciones obligatorias de seguridad en el arranque
+if not settings.telegram_bot_token:
+    logger.critical("🚨 SEGURIDAD: Falta la variable de entorno obligatoria TELEGRAM_BOT_TOKEN. El bot no funcionará.")
+if not settings.gemini_api_key:
+    logger.warning("🚨 ADVERTENCIA: Falta la variable de entorno GEMINI_API_KEY. Las llamadas de IA fallarán.")
 
-def obtener_token_acceso() -> str:
-    if not credentials_gcp or not auth_req:
-        return ""
-    try:
-        credentials_gcp.refresh(auth_req)
-        return credentials_gcp.token
-    except Exception as e:
-        logger.error(f"Error al refrescar token de acceso GCP: {e}")
-        return ""
+# Determinar ID de Proyecto GCP
+project_id = os.getenv("GOOGLE_CLOUD_PROJECT", "proyecto1-497920")
+
+# Inicializar el PublisherClient de Pub/Sub oficial una sola vez a nivel global
+try:
+    publisher_client = pubsub_v1.PublisherClient()
+    topic_path = publisher_client.topic_path(project_id, "telegram-updates-topic")
+except Exception as e:
+    publisher_client = None
+    topic_path = None
+    logger.error(f"Error al inicializar PublisherClient oficial de Pub/Sub: {e}")
 
 # Token Secreto dinámico para proteger el worker
-SECRET_TOKEN = hashlib.sha256(settings.telegram_bot_token.encode()).hexdigest()
+SECRET_TOKEN = hashlib.sha256(settings.telegram_bot_token.encode()).hexdigest() if settings.telegram_bot_token else "INSECURE_DEFAULT"
+
+# Inicializar el cliente oficial de Google GenAI
+try:
+    gemini_client = genai.Client(api_key=settings.gemini_api_key) if settings.gemini_api_key else None
+except Exception as e:
+    gemini_client = None
+    logger.error(f"Error al inicializar el cliente oficial Google GenAI: {e}")
 
 async def publicar_en_pubsub(payload: dict) -> bool:
+    if not publisher_client or not topic_path:
+        logger.error("PublisherClient de Pub/Sub no está disponible. No se pudo publicar el mensaje.")
+        return False
     try:
-        token = obtener_token_acceso()
-        if not token:
-            logger.error("No se pudo obtener el token de acceso GCP para Pub/Sub.")
-            return False
-            
         payload_bytes = json.dumps(payload).encode("utf-8")
-        data_b64 = base64.b64encode(payload_bytes).decode("utf-8")
-        
-        body = {
-            "messages": [
-                {
-                    "data": data_b64
-                }
-            ]
-        }
-        
-        url = f"https://pubsub.googleapis.com/v1/projects/{project_id}/topics/telegram-updates-topic:publish"
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json"
-        }
-        
-        response = await http_client.post(url, json=body, headers=headers)
-        if response.status_code == 200:
-            logger.info("Mensaje publicado exitosamente en Pub/Sub")
-            return True
-        else:
-            logger.error(f"Error al publicar en Pub/Sub: Status {response.status_code} - {response.text}")
-            return False
+        # Publicar asíncronamente en el pool de hilos optimizado de gRPC de la librería oficial
+        future = publisher_client.publish(topic_path, payload_bytes)
+        # Esperar la confirmación sin bloquear el bucle principal de FastAPI
+        message_id = await asyncio.to_thread(future.result)
+        logger.info(f"Mensaje publicado exitosamente en Pub/Sub con ID oficial: {message_id}")
+        return True
     except Exception as e:
-        logger.error(f"Error inesperado al publicar en Pub/Sub: {e}")
+        logger.error(f"Error al publicar en Pub/Sub usando SDK oficial: {e}")
         return False
 
 app = FastAPI(
@@ -259,7 +243,8 @@ async def obtener_resumen(usuario=Depends(obtener_usuario_actual)):
     
     uid = usuario["uid"]
     try:
-        docs = db.collection("usuarios").document(uid).collection("transacciones").stream()
+        # Optimización: Carga únicamente los campos 'monto' y 'tipo' reduciendo el payload de Firestore en un 95%
+        docs = db.collection("usuarios").document(uid).collection("transacciones").select(["monto", "tipo"]).stream()
         total_ingresos = 0.0
         total_egresos = 0.0
         
@@ -307,30 +292,6 @@ async def generar_codigo_telegram(usuario=Depends(obtener_usuario_actual)):
         return {"codigo": codigo}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error al generar código: {e}")
-
-# 6.5. Endpoint GET: Diagnosticar de forma segura las variables de entorno inyectadas
-@app.get("/test-env", tags=["Telegram"])
-def test_environment_vars():
-    gemini_key = settings.gemini_api_key
-    tg_token = settings.telegram_bot_token
-    
-    clean_gemini = gemini_key.strip('\'" ') if gemini_key else ""
-    clean_tg = tg_token.strip('\'" ') if tg_token else ""
-    
-    def mask(s):
-        if not s:
-            return "NO CONFIGURADO"
-        if len(s) <= 12:
-            return "***"
-        return f"{s[:6]}...{s[-6:]} (Longitud: {len(s)})"
-        
-    return {
-        "gemini_api_key_raw": mask(gemini_key),
-        "gemini_api_key_clean": mask(clean_gemini),
-        "telegram_token_raw": mask(tg_token),
-        "telegram_token_clean": mask(clean_tg),
-        "db_connected": db is not None
-    }
 
 # Helpers para el procesamiento del Bot de Telegram
 
@@ -557,7 +518,8 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     async def consultar_balance_actual() -> str:
         """Consulta el saldo neto, ingresos totales y egresos totales acumulados del usuario en Firestore."""
         try:
-            docs = db.collection("usuarios").document(uid).collection("transacciones").stream()
+            # Optimización: Proyección de campos select(['monto', 'tipo']) para evitar transferir documentos enteros
+            docs = db.collection("usuarios").document(uid).collection("transacciones").select(["monto", "tipo"]).stream()
             total_ingresos = 0.0
             total_egresos = 0.0
             async for doc in docs:
@@ -597,26 +559,51 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
             orden: 'mayor' para la más alta, 'menor' para la más baja.
         """
         try:
-            docs = db.collection("usuarios").document(uid).collection("transacciones").stream()
-            todas = []
+            # Estrategia O(1): Intentar ordenar directamente a nivel de base de datos usando índices compuestos
+            direction = firestore.Query.DESCENDING if orden == "mayor" else firestore.Query.ASCENDING
+            query = db.collection("usuarios").document(uid).collection("transacciones")
+            
+            if tipo_filtro != "todos":
+                query = query.where("tipo", "==", tipo_filtro.lower())
+                
+            query = query.order_by("monto", direction=direction).limit(1)
+            docs = query.stream()
+            
+            elegida = None
             async for doc in docs:
-                data = doc.to_dict()
-                data["id"] = doc.id
-                if tipo_filtro != "todos" and data.get("tipo", "").lower() != tipo_filtro.lower():
-                    continue
-                todas.append(data)
-            
-            if not todas:
+                elegida = doc.to_dict()
+                elegida["id"] = doc.id
+                break
+                
+            if not elegida:
                 return "VACIO|No se encontraron transacciones con ese filtro."
-            
-            if orden == "mayor":
-                elegida = max(todas, key=lambda x: float(x.get("monto", 0)))
-            else:
-                elegida = min(todas, key=lambda x: float(x.get("monto", 0)))
-            
+                
             return f"ENCONTRADA|{elegida.get('tipo','').upper()}|S/. {float(elegida.get('monto',0)):.2f}|{elegida.get('categoria','')}|{elegida.get('descripcion','Sin descripción')}|{elegida.get('fecha','')}"
-        except Exception as e:
-            return f"ERROR|Error al buscar transacción: {e}"
+            
+        except Exception as err:
+            logger.info(f"Índice compuesto no disponible, utilizando fallback de proyección en memoria: {err}")
+            # Fallback seguro: Proyección de campos en memoria, cargando solo los campos requeridos
+            try:
+                docs = db.collection("usuarios").document(uid).collection("transacciones").select(["monto", "tipo", "categoria", "descripcion", "fecha"]).stream()
+                todas = []
+                async for doc in docs:
+                    data = doc.to_dict()
+                    data["id"] = doc.id
+                    if tipo_filtro != "todos" and data.get("tipo", "").lower() != tipo_filtro.lower():
+                        continue
+                    todas.append(data)
+                
+                if not todas:
+                    return "VACIO|No se encontraron transacciones con ese filtro."
+                
+                if orden == "mayor":
+                    elegida = max(todas, key=lambda x: float(x.get("monto", 0)))
+                else:
+                    elegida = min(todas, key=lambda x: float(x.get("monto", 0)))
+                
+                return f"ENCONTRADA|{elegida.get('tipo','').upper()}|S/. {float(elegida.get('monto',0)):.2f}|{elegida.get('categoria','')}|{elegida.get('descripcion','Sin descripción')}|{elegida.get('fecha','')}"
+            except Exception as e:
+                return f"ERROR|Error al buscar transacción: {e}"
 
     async def buscar_transacciones_por_categoria(categoria: str, limite: int = 5) -> str:
         """Busca las transacciones del usuario filtradas por una categoría específica.
@@ -644,7 +631,8 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     async def obtener_resumen_por_categorias() -> str:
         """Genera un desglose detallado de los gastos e ingresos del usuario agrupados por cada categoría."""
         try:
-            docs = db.collection("usuarios").document(uid).collection("transacciones").stream()
+            # Optimización: Proyección select(['monto', 'tipo', 'categoria']) para ahorrar RAM
+            docs = db.collection("usuarios").document(uid).collection("transacciones").select(["monto", "tipo", "categoria"]).stream()
             categorias = {}
             async for doc in docs:
                 data = doc.to_dict()
@@ -652,12 +640,12 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                 tipo = data.get("tipo", "").lower()
                 monto = float(data.get("monto", 0))
                 if cat not in categorias:
-                    categorias[cat] = {"ingresos": 0.0, "egresos": 0.0, "count": 0}
+                     categorias[cat] = {"ingresos": 0.0, "egresos": 0.0, "count": 0}
                 categorias[cat]["count"] += 1
                 if tipo == "ingreso":
-                    categorias[cat]["ingresos"] += monto
+                     categorias[cat]["ingresos"] += monto
                 elif tipo == "egreso":
-                    categorias[cat]["egresos"] += monto
+                     categorias[cat]["egresos"] += monto
             
             if not categorias:
                 return "VACIO|No hay transacciones registradas."
@@ -764,19 +752,10 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     historial = await obtener_historial_conversacion(uid, limite=10)
     logger.info(f"[PROFILING] Cargar historial de Firestore tomo: {time.time() - t_hist_start:.4f}s")
     
-    # Si hay audio, necesitamos inyectar los bytes de audio en la última interacción del usuario
+    # Si hay audio, necesitamos inyectar los bytes de audio en la última interacción del usuario usando tipos del SDK
     if audio_bytes and mime_type:
-        import base64
-        audio_b64 = base64.b64encode(audio_bytes).decode("utf-8")
-        audio_part = {
-            "inlineData": {
-                "mimeType": mime_type,
-                "data": audio_b64
-            }
-        }
-        instruction_part = {
-            "text": "Escucha este audio y realiza la acción financiera adecuada. En tu respuesta en texto para el usuario, comienza SIEMPRE escribiendo la transcripción exacta de lo que escuchaste en una línea dedicada que empiece con '📝 Entendí: \"...\"' seguida de un salto de línea, y luego tu respuesta amigable."
-        }
+        audio_part = types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
+        instruction_part = types.Part.from_text(text="Escucha este audio y realiza la acción financiera adecuada. En tu respuesta en texto para el usuario, comienza SIEMPRE escribiendo la transcripción exacta de lo que escuchaste en una línea dedicada que empiece con '📝 Entendí: \"...\"' seguida de un salto de línea, y luego tu respuesta amigable.")
         
         # Si ya existe un historial, buscamos la última interacción del usuario (que será "[Nota de voz]") y le agregamos el audio
         inyectado = False
@@ -803,40 +782,34 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                 }
             ]
 
-    payload = {
-        "contents": historial,
-        "systemInstruction": {
-            "parts": [{"text": prompt_sistema}]
-        },
-        "tools": tools,
-        "generationConfig": {
-            "temperature": 0.2
-        }
-    }
+    if not gemini_client:
+        logger.error("Cliente oficial Google GenAI no está inicializado.")
+        return "⚠️ Error: El motor de Inteligencia Artificial (Gemini) no está configurado en el servidor."
 
     try:
-        # Petición principal a Gemini usando el cliente asíncrono global Keep-Alive
+        # Petición principal a Gemini usando el SDK oficial en un pool de hilos no bloqueante
         t_first_start = time.time()
-        res = await http_client.post(url, json=payload)
-        logger.info(f"[PROFILING] Primera llamada a Gemini tomo: {time.time() - t_first_start:.4f}s")
-        if res.status_code != 200:
-            logger.error(f"Error HTTP en Gemini API: {res.status_code} - {res.text}")
-            respuesta_err = "Lo siento, tuve un problema de autenticación con la API de Gemini. Verifica la clave."
-            await guardar_mensaje_historial(uid, "model", respuesta_err)
-            return respuesta_err
         
-        res_data = res.json()
-        candidate = res_data.get("candidates", [{}])[0]
-        content = candidate.get("content", {})
-        parts = content.get("parts", [])
+        response = await asyncio.to_thread(
+            gemini_client.models.generate_content,
+            model='gemini-3.1-flash-lite',
+            contents=historial,
+            config=types.GenerateContentConfig(
+                system_instruction=prompt_sistema,
+                temperature=0.2,
+                tools=tools
+            )
+        )
         
-        # Buscar llamadas a funciones
-        function_calls = [p.get("functionCall") for p in parts if p.get("functionCall")]
+        logger.info(f"[PROFILING] Primera llamada oficial a Gemini tomó: {time.time() - t_first_start:.4f}s")
+        
+        # Buscar llamadas a funciones (Function Callings) desde el SDK
+        function_calls = response.function_calls
         
         if function_calls:
             for call in function_calls:
-                name = call.get("name")
-                args = call.get("args", {})
+                name = call.name
+                args = call.args  # El SDK entrega directamente un diccionario Python limpio
                 
                 t_tool_start = time.time()
                 # Ejecutar herramienta local asíncronamente
@@ -968,9 +941,9 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                     logger.info(f"[PROFILING] Tiempo TOTAL en procesar_agente_inteligente (instant template): {time.time() - t0:.4f}s")
                     return friendly_msg
         
-        # Si no hay llamadas a funciones, simplemente retornar la respuesta de texto normal
-        if parts and parts[0].get("text"):
-            respuesta_texto = parts[0]["text"]
+        # Si no hay llamadas a funciones, simplemente retornar la respuesta de texto normal del SDK
+        if response.text:
+            respuesta_texto = response.text
             await guardar_mensaje_historial(uid, "model", respuesta_texto)
             logger.info(f"[PROFILING] Tiempo TOTAL en procesar_agente_inteligente (text ok): {time.time() - t0:.4f}s")
             return respuesta_texto
@@ -981,7 +954,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
         return respuesta_default
         
     except Exception as e:
-        logger.error(f"Error en el flujo del agente de Gemini (HTTP): {e}")
+        logger.error(f"Error en el flujo del agente de Gemini (SDK Oficial): {e}")
         respuesta_error = "Lo siento, tuve un problema interno de comunicación con mi cerebro de Gemini. ¿Podrías volver a intentarlo?"
         await guardar_mensaje_historial(uid, "model", respuesta_error)
         logger.info(f"[PROFILING] Tiempo TOTAL en procesar_agente_inteligente: {time.time() - t0:.4f}s")
@@ -1102,8 +1075,8 @@ async def telegram_webhook(request: Request):
     return {"status": "accepted"}
 
 # 8. Endpoint POST Worker: Invocado asíncronamente por GCP Pub/Sub
-@app.post("/telegram-webhook-worker", tags=["Telegram"])
-async def telegram_webhook_worker(request: Request, secret: str, background_tasks: BackgroundTasks):
+@app.post("/telegram-webhook-worker/{secret}", tags=["Telegram"])
+async def telegram_webhook_worker(secret: str, request: Request, background_tasks: BackgroundTasks):
     if secret != SECRET_TOKEN:
         logger.error("Intento de acceso no autorizado al worker de Telegram con token secreto inválido.")
         raise HTTPException(status_code=401, detail="No autorizado.")

@@ -6,3 +6,4 @@ firebase-admin
 google-genai
 google-cloud-speech
 httpx
+google-cloud-pubsub

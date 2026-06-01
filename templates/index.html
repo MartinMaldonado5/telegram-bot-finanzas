@@ -808,6 +808,201 @@
                 <!-- Historial -->
                 <div class="section-card">
                     <h2><i class="fa-solid fa-list-ul"></i> Historial Reciente</h2>
+                    font-size: 1.5rem;
+                }
+
+                .section-card {
+                    padding: 1.5rem 1.2rem;
+                    border-radius: 20px;
+                }
+
+                .form-control {
+                    font-size: 16px; /* Evita zoom automático en navegadores iOS */
+                    padding: 0.75rem 0.9rem;
+                }
+
+                .item-transaction {
+                    padding: 0.75rem 0.9rem;
+                }
+
+                .item-meta h4 {
+                    font-size: 0.85rem;
+                }
+
+                .item-value {
+                    font-size: 0.95rem;
+                }
+
+                #toast-container {
+                    bottom: 1rem;
+                    right: 1rem;
+                    left: 1rem;
+                }
+
+                .toast {
+                    width: 100%;
+                    box-sizing: border-box;
+                    padding: 0.75rem 1.2rem;
+                }
+            }
+
+            @keyframes spin { 100% { transform: rotate(360deg); } }
+            @keyframes slideIn { from { opacity: 0; transform: translateX(50px); } to { opacity: 1; transform: translateX(0); } }
+            @keyframes slideUp { from { opacity: 0; transform: translateY(15px); } to { opacity: 1; transform: translateY(0); } }
+            @keyframes loading-skeleton { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+        </style>
+    </head>
+    <body>
+        <!-- Cargando Estado -->
+        <div id="loading-overlay">
+            <div class="spinner-ring"></div>
+            <p style="margin-top: 1.5rem; color: var(--text-muted); font-weight: 500; font-size: 0.95rem; letter-spacing: 0.5px;">Conexión Segura Firebase...</p>
+        </div>
+
+        <!-- Notificaciones flotantes -->
+        <div id="toast-container"></div>
+
+        <!-- Pantalla de Login -->
+        <div id="login-screen" style="display: none;">
+            <div class="login-logo">
+                <i class="fa-solid fa-wallet"></i>
+            </div>
+            <h1>Mis Finanzas</h1>
+            <p>Monitorea tus ingresos y egresos de forma segura en tu propio espacio privado y encriptado en Google Cloud.</p>
+            <button id="btn-login" class="google-btn">
+                <i class="fa-brands fa-google"></i> Iniciar Sesión con Google
+            </button>
+        </div>
+
+        <!-- Pantalla de la Aplicación -->
+        <div class="container" id="app-screen">
+            <header>
+                <div class="header-left">
+                    <h1>Mis Finanzas</h1>
+                    <p>Espacio personal 100% privado en Firestore</p>
+                </div>
+                <div class="header-right">
+                    <div class="profile-badge">
+                        <img id="user-photo" src="" alt="Foto de perfil">
+                        <span id="user-name">Cargando...</span>
+                    </div>
+                    <button class="btn-logout" id="btn-logout">
+                        <i class="fa-solid fa-right-from-bracket"></i> Salir
+                    </button>
+                </div>
+            </header>
+
+            <!-- Dashboard Resumen -->
+            <div class="summary-grid">
+                <div class="card-summary balance">
+                    <div class="summary-info balance">
+                        <h3>Balance Neto</h3>
+                        <div class="amount" id="sum-balance">S/. 0.00</div>
+                    </div>
+                    <div class="summary-icon"><i class="fa-solid fa-wallet"></i></div>
+                </div>
+
+                <div class="card-summary">
+                    <div class="summary-info ingresos">
+                        <h3>Ingresos Totales</h3>
+                        <div class="amount" id="sum-ingresos">S/. 0.00</div>
+                    </div>
+                    <div class="summary-icon"><i class="fa-solid fa-circle-arrow-up"></i></div>
+                </div>
+
+                <div class="card-summary">
+                    <div class="summary-info egresos">
+                        <h3>Egresos Totales</h3>
+                        <div class="amount" id="sum-egresos">S/. 0.00</div>
+                    </div>
+                    <div class="summary-icon"><i class="fa-solid fa-circle-arrow-down"></i></div>
+                </div>
+            </div>
+
+            <!-- Contenido Principal -->
+            <div class="main-grid">
+                <!-- Formulario -->
+                <div class="section-card">
+                    <h2><i class="fa-solid fa-money-bill-transfer"></i> Nueva Transacción</h2>
+                    <form id="finance-form">
+                        <div class="form-group">
+                            <label for="monto">Monto (S/.)</label>
+                            <input type="number" step="0.01" min="0.01" class="form-control" id="monto" placeholder="Ej: 45.50" required>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="tipo">Tipo</label>
+                            <select class="form-control" id="tipo" required>
+                                <option value="egreso">Egreso (-) </option>
+                                <option value="ingreso">Ingreso (+)</option>
+                            </select>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="categoria">Categoría</label>
+                            <select class="form-control" id="categoria" required>
+                                <option value="Comida">Comida 🍔</option>
+                                <option value="Transporte">Transporte 🚗</option>
+                                <option value="Sueldo">Sueldo / Ingreso 💰</option>
+                                <option value="Hogar">Servicios / Hogar 🏠</option>
+                                <option value="Entretenimiento">Diversión 🍿</option>
+                                <option value="Otros">Otros ⚙️</option>
+                            </select>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="descripcion">Descripción</label>
+                            <input type="text" class="form-control" id="descripcion" placeholder="Ej: Almuerzo del menú diario">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="fecha">Fecha</label>
+                            <input type="date" class="form-control" id="fecha">
+                        </div>
+
+                        <button type="submit" id="btn-submit" class="btn"><i class="fa-solid fa-plus"></i> Registrar</button>
+                    </form>
+                    
+                    <div id="alert-container"></div>
+
+                    <!-- Telegram Integration Section -->
+                    <div style="margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--card-border);">
+                        <h3 style="font-size: 1rem; font-weight: 600; margin-bottom: 0.75rem; display: flex; align-items: center; gap: 0.6rem;">
+                            <i class="fa-brands fa-telegram" style="color:#229ED9; font-size:1.2rem;"></i> Vincular Telegram 🤖
+                        </h3>
+                        <p style="font-size: 0.8rem; color: var(--text-muted); line-height: 1.4; margin-bottom: 1rem;">
+                            ¡Controla tus finanzas enviando mensajes de texto o notas de voz a tu asistente inteligente en Telegram!
+                        </p>
+                        
+                        <!-- Botones en Fila -->
+                        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                            <button id="btn-telegram-code" class="btn" style="flex: 1; min-width: 140px; background:#229ED9; box-shadow:0 4px 15px rgba(34,158,217,0.3); margin-top:0;">
+                                <i class="fa-solid fa-key"></i> Generar Código
+                            </button>
+                            <a href="https://t.me/finanzaslima_bot" target="_blank" class="btn" style="flex: 1; min-width: 140px; background: rgba(34,158,217,0.1); border: 1px solid rgba(34,158,217,0.3); color: #229ED9; box-shadow: none; margin-top:0; text-decoration:none; display:inline-flex; justify-content:center; align-items:center;">
+                                <i class="fa-brands fa-telegram"></i> Ir al Bot de Telegram
+                            </a>
+                        </div>
+
+                        <!-- Código de Vinculación y Deep Link -->
+                        <div id="telegram-code-display" style="display:none; margin-top:1.25rem; text-align:center; padding:1.2rem; background:rgba(34, 158, 217, 0.05); border-radius:18px; border:1px dashed rgba(34, 158, 217, 0.3);">
+                            <span style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:0.25rem;">Código de Vinculación:</span>
+                            <strong id="telegram-code-text" style="font-size:1.8rem; letter-spacing:4px; color:#229ED9; display:block; margin-bottom:0.75rem;">------</strong>
+                            
+                            <p style="font-size:0.78rem; color:var(--text-muted); margin-bottom:0.75rem; line-height:1.4;">
+                                Envía el código al bot de Telegram, o haz clic en el siguiente botón para vincular de forma automática e instantánea:
+                            </p>
+                            
+                            <a id="btn-telegram-deeplink" href="https://t.me/finanzaslima_bot" target="_blank" class="btn" style="background:#10b981; box-shadow:0 4px 15px rgba(16,185,129,0.3); margin-top:0.25rem; text-decoration:none; display:inline-flex; width:100%; padding:0.75rem; font-size:0.9rem; justify-content:center; align-items:center; border-radius:12px; font-weight:600;">
+                                <i class="fa-solid fa-bolt"></i> Vincular en 1 Clic
+                            </a>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Historial -->
+                <div class="section-card">
+                    <h2><i class="fa-solid fa-list-ul"></i> Historial Reciente</h2>
                     <div class="transactions-list" id="transactions-container">
                         <div class="skeleton-item"></div>
                         <div class="skeleton-item" style="margin-top: 0.5rem;"></div>
@@ -817,10 +1012,11 @@
             </div>
         </div>
 
-        <!-- IMPORTAR SDK DE FIREBASE PARA GOOGLE SIGN-IN -->
+        <!-- IMPORTAR SDK DE FIREBASE PARA GOOGLE SIGN-IN Y FIRESTORE REALTIME -->
         <script type="module">
             import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
             import { getAuth, signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+            import { getFirestore, collection, query, orderBy, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
             const firebaseConfig = {
                 apiKey: "AIzaSyD7IWFpmZw4ZkwNuX0_CRaf8UHdwiEV8P0",
@@ -833,75 +1029,142 @@
 
             const app = initializeApp(firebaseConfig);
             const auth = getAuth(app);
+            const db = getFirestore(app);
             const provider = new GoogleAuthProvider();
 
             window.userToken = null;
-            let pollingInterval = null;
+            let unsubscribeRealtime = null;
             const transaccionesConocidas = new Set();
             let isFirstSyncRun = true;
 
-            async function iniciarPollingSincronizacion() {
-                // Limpiar cualquier intervalo anterior de inmediato para evitar duplicaciones
-                if (pollingInterval) {
-                    clearInterval(pollingInterval);
-                    pollingInterval = null;
+            // Iniciar sincronización nativa dúplex por WebSockets de Firestore
+            function iniciarRealtimeSincronizacion(uid) {
+                // Desconectar cualquier listener de sesión anterior para evitar fugas de memoria
+                if (unsubscribeRealtime) {
+                    unsubscribeRealtime();
+                    unsubscribeRealtime = null;
                 }
                 
                 isFirstSyncRun = true;
                 transaccionesConocidas.clear();
                 
-                // Carga inicial silenciosa para registrar transacciones existentes en caché
-                try {
-                    const response = await fetch("/transacciones", {
-                        headers: { "Authorization": "Bearer " + window.userToken }
-                    });
-                    if (response.ok) {
-                        const transacciones = await response.json();
-                        transacciones.forEach(t => transaccionesConocidas.add(t.id));
-                        isFirstSyncRun = false; // Estado inicial cargado con éxito
-                    }
-                } catch (e) {
-                    console.error("Error al inicializar caché de sincronización:", e);
-                }
+                const q = query(
+                    collection(db, "usuarios", uid, "transacciones"),
+                    orderBy("fecha", "desc"),
+                    orderBy("fecha_registro", "desc")
+                );
 
-                // Polling cada 3 segundos en segundo plano
-                pollingInterval = setInterval(async () => {
-                    if (!window.userToken) return;
-                    try {
-                        const response = await fetch("/transacciones", {
-                            headers: { "Authorization": "Bearer " + window.userToken }
-                        });
-                        if (response.ok) {
-                            const transacciones = await response.json();
-                            let nuevasTransacciones = [];
-                            
-                            transacciones.forEach(t => {
-                                if (!transaccionesConocidas.has(t.id)) {
-                                    nuevasTransacciones.push(t);
-                                    transaccionesConocidas.add(t.id);
-                                }
-                            });
-                            
-                            // Evitar spam de notificaciones históricas si la carga inicial falló o tardó
-                            if (isFirstSyncRun) {
-                                isFirstSyncRun = false;
-                                return;
-                            }
-                            
-                            if (nuevasTransacciones.length > 0) {
-                                nuevasTransacciones.forEach(t => {
-                                    const sign = t.tipo === "ingreso" ? "+" : "-";
-                                    const amountStr = t.monto.toFixed(2);
-                                    const desc = t.descripcion ? ` (${t.descripcion})` : "";
-                                    showToast(`🤖 ¡Telegram detectado! Movimiento de ${t.categoria}: ${sign} S/. ${amountStr}${desc}`, "success");
-                                });
-                                cargarDatos(); // Refrescar balances y saldos suavemente
-                            }
+                const container = document.getElementById("transactions-container");
+                // Mostrar skeleton loaders inicialmente
+                container.innerHTML = `
+                    <div class="skeleton-item"></div>
+                    <div class="skeleton-item" style="margin-top: 0.5rem;"></div>
+                    <div class="skeleton-item" style="margin-top: 0.5rem;"></div>
+                `;
+
+                unsubscribeRealtime = onSnapshot(q, (snapshot) => {
+                    let transacciones = [];
+                    let total_ingresos = 0.0;
+                    let total_egresos = 0.0;
+
+                    snapshot.forEach((doc) => {
+                        const data = doc.data();
+                        const t = {
+                            id: doc.id,
+                            monto: parseFloat(data.monto || 0),
+                            tipo: data.tipo || "egreso",
+                            categoria: data.categoria || "Otros",
+                            descripcion: data.descripcion || "",
+                            fecha: data.fecha || ""
+                        };
+                        transacciones.push(t);
+
+                        // Calcular acumulados locales en tiempo real
+                        if (t.tipo === "ingreso") {
+                            total_ingresos += t.monto;
+                        } else {
+                            total_egresos += t.monto;
                         }
-                    } catch (e) {
-                        console.error("Error en el polling de sincronización en tiempo real:", e);
+                    });
+
+                    // 1. Actualizar balances y saldos locales de inmediato con animación fluida
+                    const balance_neto = total_ingresos - total_egresos;
+                    document.getElementById("sum-ingresos").innerText = `S/. ${total_ingresos.toFixed(2)}`;
+                    document.getElementById("sum-egresos").innerText = `S/. ${total_egresos.toFixed(2)}`;
+                    
+                    const balElement = document.getElementById("sum-balance");
+                    balElement.innerText = `S/. ${balance_neto.toFixed(2)}`;
+                    if (balance_neto < 0) {
+                        balElement.style.color = "var(--danger)";
+                        mostrarAlerta(`¡Cuidado! Tu balance neto es negativo. Estás gastando de más.`, true);
+                    } else {
+                        balElement.style.color = "var(--success)";
+                        mostrarAlerta(`¡Excelente! Tu balance financiero está saludable.`, false);
                     }
-                }, 3000);
+
+                    // 2. Comprobar si hay transacciones nuevas (ej. registradas vía Telegram)
+                    let nuevasTransacciones = [];
+                    transacciones.forEach((t) => {
+                        if (!transaccionesConocidas.has(t.id)) {
+                            nuevasTransacciones.push(t);
+                            transaccionesConocidas.add(t.id);
+                        }
+                    });
+
+                    // 3. Renderizar la lista de transacciones en la interfaz de usuario
+                    if (transacciones.length === 0) {
+                        container.innerHTML = `
+                            <div class="empty-state">
+                                <i class="fa-solid fa-receipt"></i>
+                                <p>No hay transacciones registradas.</p>
+                            </div>
+                        `;
+                    } else {
+                        container.innerHTML = "";
+                        transacciones.forEach((t) => {
+                            const styleClass = t.tipo === "ingreso" ? "ingreso-style" : "egreso-style";
+                            const sign = t.tipo === "ingreso" ? "+" : "-";
+                            const icon = t.tipo === "ingreso" ? "fa-circle-chevron-up" : "fa-circle-chevron-down";
+
+                            container.innerHTML += `
+                                <div class="item-transaction ${styleClass}">
+                                    <div class="item-details">
+                                        <div class="icon-wrapper"><i class="fa-solid ${icon}"></i></div>
+                                        <div class="item-meta">
+                                            <h4>${t.categoria}</h4>
+                                            <p>${t.descripcion || 'Sin descripción'}</p>
+                                            <p style="font-size:0.72rem; color:var(--text-muted)"><i class="fa-regular fa-calendar"></i> ${t.fecha}</p>
+                                        </div>
+                                    </div>
+                                    <div class="item-right">
+                                        <div class="item-value">${sign} S/. ${t.monto.toFixed(2)}</div>
+                                        <button class="btn-delete" onclick="eliminarTransaccion('${t.id}')">
+                                            <i class="fa-regular fa-trash-can"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            `;
+                        });
+                    }
+
+                    // 4. Mostrar notificaciones flotantes de Telegram (Evitar spam inicial)
+                    if (isFirstSyncRun) {
+                        isFirstSyncRun = false;
+                        return;
+                    }
+
+                    if (nuevasTransacciones.length > 0) {
+                        nuevasTransacciones.forEach((t) => {
+                            const sign = t.tipo === "ingreso" ? "+" : "-";
+                            const amountStr = t.monto.toFixed(2);
+                            const desc = t.descripcion ? ` (${t.descripcion})` : "";
+                            showToast(`🤖 ¡Telegram detectado! Movimiento de ${t.categoria}: ${sign} S/. ${amountStr}${desc}`, "success");
+                        });
+                    }
+                }, (error) => {
+                    console.error("Error en listener onSnapshot de Firestore:", error);
+                    container.innerHTML = `<div class="empty-state"><p>Error de conexión en tiempo real.</p></div>`;
+                });
             }
 
             // Escuchar cambios de estado de sesión
@@ -931,11 +1194,8 @@
                         loadingOverlay.style.opacity = 0;
                         setTimeout(() => loadingOverlay.style.display = "none", 400);
 
-                        // Cargar datos
-                        cargarDatos();
-
-                        // Iniciar polling seguro para actualizaciones en tiempo real
-                        iniciarPollingSincronizacion();
+                        // Iniciar sincronización nativa en tiempo real (reemplaza polling)
+                        iniciarRealtimeSincronizacion(user.uid);
                     } catch (err) {
                         showToast("Error al inicializar sesión. Intenta de nuevo.", "error");
                         signOut(auth);
@@ -944,9 +1204,9 @@
                     // Cerrar Sesión
                     window.userToken = null;
                     
-                    if (pollingInterval) {
-                        clearInterval(pollingInterval);
-                        pollingInterval = null;
+                    if (unsubscribeRealtime) {
+                        unsubscribeRealtime();
+                        unsubscribeRealtime = null;
                     }
                     transaccionesConocidas.clear();
                     isFirstSyncRun = true;
@@ -1047,7 +1307,7 @@
                         document.getElementById("monto").value = "";
                         document.getElementById("descripcion").value = "";
                         showToast("Transacción registrada", "success");
-                        cargarDatos();
+                        // onSnapshot refrescará la pantalla en milisegundos automáticamente
                     } else {
                         showToast("Error en la API al guardar.", "error");
                     }
@@ -1097,89 +1357,6 @@
                 });
             }
 
-            async function cargarDatos() {
-                if (!window.userToken) return;
-
-                // Mostrar skeleton loaders
-                const container = document.getElementById("transactions-container");
-                container.innerHTML = `
-                    <div class="skeleton-item"></div>
-                    <div class="skeleton-item" style="margin-top: 0.5rem;"></div>
-                    <div class="skeleton-item" style="margin-top: 0.5rem;"></div>
-                `;
-
-                try {
-                    // Obtener resumen
-                    const resResumen = await fetch("/resumen", {
-                        headers: { "Authorization": "Bearer " + window.userToken }
-                    });
-                    
-                    if (resResumen.status === 401) {
-                        signOut(auth);
-                        return;
-                    }
-
-                    const resumen = await resResumen.json();
-                    document.getElementById("sum-ingresos").innerText = `S/. ${resumen.total_ingresos.toFixed(2)}`;
-                    document.getElementById("sum-egresos").innerText = `S/. ${resumen.total_egresos.toFixed(2)}`;
-                    document.getElementById("sum-balance").innerText = `S/. ${resumen.balance_neto.toFixed(2)}`;
-
-                    const balElement = document.getElementById("sum-balance");
-                    if (resumen.balance_neto < 0) {
-                        balElement.style.color = "var(--danger)";
-                        mostrarAlerta(resumen.alerta, true);
-                    } else {
-                        balElement.style.color = "var(--success)";
-                        mostrarAlerta(resumen.alerta, false);
-                    }
-
-                    // Obtener lista
-                    const resTrans = await fetch("/transacciones", {
-                        headers: { "Authorization": "Bearer " + window.userToken }
-                    });
-                    const transacciones = await resTrans.json();
-                    
-                    if (transacciones.length === 0) {
-                        container.innerHTML = `
-                            <div class="empty-state">
-                                <i class="fa-solid fa-receipt"></i>
-                                <p>No hay transacciones registradas.</p>
-                            </div>
-                        `;
-                        return;
-                    }
-
-                    container.innerHTML = "";
-                    transacciones.forEach(t => {
-                        const styleClass = t.tipo === "ingreso" ? "ingreso-style" : "egreso-style";
-                        const sign = t.tipo === "ingreso" ? "+" : "-";
-                        const icon = t.tipo === "ingreso" ? "fa-circle-chevron-up" : "fa-circle-chevron-down";
-
-                        container.innerHTML += `
-                            <div class="item-transaction ${styleClass}">
-                                <div class="item-details">
-                                    <div class="icon-wrapper"><i class="fa-solid ${icon}"></i></div>
-                                    <div class="item-meta">
-                                        <h4>${t.categoria}</h4>
-                                        <p>${t.descripcion || 'Sin descripción'}</p>
-                                        <p style="font-size:0.72rem; color:var(--text-muted)"><i class="fa-regular fa-calendar"></i> ${t.fecha}</p>
-                                    </div>
-                                </div>
-                                <div class="item-right">
-                                    <div class="item-value">${sign} S/. ${t.monto.toFixed(2)}</div>
-                                    <button class="btn-delete" onclick="eliminarTransaccion('${t.id}')">
-                                        <i class="fa-regular fa-trash-can"></i>
-                                    </button>
-                                </div>
-                            </div>
-                        `;
-                    });
-
-                } catch (error) {
-                    container.innerHTML = `<div class="empty-state"><p>Error al cargar el historial.</p></div>`;
-                }
-            }
-
             window.eliminarTransaccion = async function(id) {
                 if (!window.userToken) return;
                 if (!confirm("¿Estás seguro de que quieres eliminar esta transacción?")) return;
@@ -1192,7 +1369,7 @@
 
                     if (response.ok) {
                         showToast("Transacción eliminada", "success");
-                        cargarDatos();
+                        // onSnapshot refrescará la pantalla en milisegundos automáticamente
                     } else {
                         showToast("No se pudo eliminar la transacción.", "error");
                     }

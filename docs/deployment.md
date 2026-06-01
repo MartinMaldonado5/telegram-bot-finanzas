@@ -67,11 +67,11 @@ gcloud services enable run.googleapis.com \
    *   Copia la URL generada (ej: `https://control-finanzas-xxxxx.run.app`).
 
 3. **Crear la Suscripción Push en Pub/Sub**:
-   Configura una suscripción para que Pub/Sub empuje los mensajes automáticamente al worker del bot en Cloud Run:
+   Configura una suscripción para que Pub/Sub empuje los mensajes automáticamente al worker del bot en Cloud Run incluyendo el token secreto en la ruta:
    ```bash
    gcloud pubsub subscriptions create telegram-updates-worker-sub \
      --topic telegram-updates \
-     --push-endpoint="https://control-finanzas-xxxxx.run.app/telegram-webhook-worker" \
+     --push-endpoint="https://control-finanzas-xxxxx.run.app/telegram-webhook-worker/<SECRET_TOKEN>" \
      --ack-deadline=60
    ```
 
