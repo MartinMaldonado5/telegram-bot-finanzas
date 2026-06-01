@@ -838,19 +838,27 @@
             window.userToken = null;
             let pollingInterval = null;
             const transaccionesConocidas = new Set();
+            let isFirstSyncRun = true;
 
             async function iniciarPollingSincronizacion() {
-                if (pollingInterval) clearInterval(pollingInterval);
+                // Limpiar cualquier intervalo anterior de inmediato para evitar duplicaciones
+                if (pollingInterval) {
+                    clearInterval(pollingInterval);
+                    pollingInterval = null;
+                }
                 
-                // Carga inicial silenciosa para registrar transacciones existentes
+                isFirstSyncRun = true;
+                transaccionesConocidas.clear();
+                
+                // Carga inicial silenciosa para registrar transacciones existentes en caché
                 try {
                     const response = await fetch("/transacciones", {
                         headers: { "Authorization": "Bearer " + window.userToken }
                     });
                     if (response.ok) {
                         const transacciones = await response.json();
-                        transaccionesConocidas.clear();
                         transacciones.forEach(t => transaccionesConocidas.add(t.id));
+                        isFirstSyncRun = false; // Estado inicial cargado con éxito
                     }
                 } catch (e) {
                     console.error("Error al inicializar caché de sincronización:", e);
@@ -873,6 +881,12 @@
                                     transaccionesConocidas.add(t.id);
                                 }
                             });
+                            
+                            // Evitar spam de notificaciones históricas si la carga inicial falló o tardó
+                            if (isFirstSyncRun) {
+                                isFirstSyncRun = false;
+                                return;
+                            }
                             
                             if (nuevasTransacciones.length > 0) {
                                 nuevasTransacciones.forEach(t => {
@@ -935,8 +949,15 @@
                         pollingInterval = null;
                     }
                     transaccionesConocidas.clear();
+                    isFirstSyncRun = true;
                     
-                    // Resetear el botón de Login para que sea cliqueable de nuevo
+                    // Limpiar notificaciones de la pantalla para evitar spam visual al salir
+                    const toastContainer = document.getElementById("toast-container");
+                    if (toastContainer) {
+                        toastContainer.innerHTML = "";
+                    }
+                    
+                    // Resetear el botón de Login para que sea cliqueable de nuevo de forma segura
                     const loginBtn = document.getElementById("btn-login");
                     loginBtn.disabled = false;
                     loginBtn.innerHTML = `<i class="fa-brands fa-google"></i> Iniciar Sesión con Google`;
@@ -965,11 +986,18 @@
                         loginBtn.disabled = false;
                         loginBtn.innerHTML = `<i class="fa-brands fa-google"></i> Iniciar Sesión con Google`;
                         
+                        // Ocultar cualquier overlay de carga en caso de error/cancelación
+                        const loadingOverlay = document.getElementById("loading-overlay");
+                        if (loadingOverlay) loadingOverlay.style.display = "none";
+                        
                         if (error.code === "auth/unauthorized-domain") {
                             showToast("Error: Dominio no autorizado en Firebase.", "error");
                             alert("Por favor, agrega el dominio de tu servidor a la lista de Dominios Autorizados de Firebase.");
-                        } else if (error.code !== "auth/popup-closed-by-user") {
+                        } else if (error.code === "auth/popup-closed-by-user") {
+                            showToast("Inicio de sesión cancelado.", "error");
+                        } else {
                             showToast("Error al iniciar sesión con Google.", "error");
+                            console.error("Error completo de login:", error);
                         }
                     });
             });
@@ -981,7 +1009,10 @@
                 loadingOverlay.style.opacity = 1;
                 signOut(auth)
                     .then(() => showToast("Sesión cerrada", "success"))
-                    .catch(err => console.error("Error al cerrar sesión:", err));
+                    .catch(err => {
+                        console.error("Error al cerrar sesión:", err);
+                        if (loadingOverlay) loadingOverlay.style.display = "none";
+                    });
             });
 
             // Registrar Transacción
