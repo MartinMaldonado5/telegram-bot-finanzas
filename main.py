@@ -1063,10 +1063,12 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     - Día de la semana: {dia_nombre}
     - Mes actual: {mes_nombre}
     
-    GUÍA PARA FECHAS RELATIVAS:
+    GUÍA PARA FECHAS RELATIVAS Y COMPLEJAS:
     - Si el usuario menciona 'hoy', la fecha correspondiente es: {fecha_hoy}
     - Si el usuario menciona 'ayer', la fecha correspondiente es estrictamente: {ayer_lima}
     - Si el usuario menciona 'anteayer', la fecha correspondiente es estrictamente: {anteayer_lima}
+    - Si el usuario menciona 'el mes pasado', calcula el mes anterior al actual (ej. si hoy es Junio de 2026, el mes pasado es Mayo de 2026).
+    - Si menciona un día específico del mes pasado (ej. 'el mes pasado el día 1' o 'el 1 del mes pasado'), deduce la fecha exacta en formato 'YYYY-MM-DD' con el año y mes anterior y el día indicado (ej. '2026-05-01'). ¡Calcula matemáticamente el formato correcto antes de invocar la herramienta!
     
     Reglas:
     1. Si el usuario te indica un gasto, egreso, ingreso, abono o ganancia, debes llamar a la herramienta 'registrar_transaccion'.
@@ -1080,7 +1082,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     9. IMPORTANTE: Elige la herramienta MÁS ESPECÍFICA para cada consulta. No uses herramientas genéricas cuando existe una específica.
     10. Si el usuario te pide buscar transacciones con múltiples condiciones complejas (ej. por rango de fechas, montos, tipos y categorías a la vez), o preguntas multivariables como "¿cuánto gasté en comida el mes pasado de más de 30 soles?", debes llamar a 'ejecutar_consulta_financiera'.
     11. Si el usuario pregunta por el tipo de cambio, o quiere saber a cuánto cotiza el dólar o el euro en soles, debes llamar a 'consultar_tipo_cambio'.
-    12. Si el usuario quiere registrar una transacción en una moneda extranjera (como dólares o euros, ej: "gaste 50 usd en comida"), debes consultar primero el tipo de cambio usando 'consultar_tipo_cambio' (o usar la tasa obtenida si ya la tienes) para calcular el monto equivalente en Soles (PEN), y luego llamar a 'registrar_transaccion' con el monto ya convertido a Soles (PEN), y documentar la equivalencia en la descripción (ej: "Suscripción [Equiv. a USD 50.00 con T.C. 3.75]"). ¡Todas las transacciones en la base de datos deben quedar registradas estrictamente en Soles (PEN)!
+    12. Si el usuario quiere registrar una transacción en una moneda extranjera (como dólares o euros, ej: "gaste 50 usd en comida"), debes llamar de inmediato a la herramienta 'registrar_transaccion' pasándole el parámetro 'moneda' adecuado (ej. moneda="USD" o moneda="EUR"). ¡NO llames a 'consultar_tipo_cambio' antes! La herramienta se encarga de la conversión internamente de forma automática, garantizando un registro instantáneo en Soles (PEN).
     """
 
     # Definición de herramientas en formato OpenAPI para la API REST de Gemini
