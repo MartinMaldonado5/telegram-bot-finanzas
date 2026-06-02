@@ -786,7 +786,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     import time
     t0 = time.time()
     # 1. Definición de herramientas dinámicas (Tools) contextualizadas al UID
-    async def registrar_transaccion(monto: float, tipo: str, categoria: str, descripcion: str = "", fecha: str = None) -> str:
+    async def registrar_transaccion(monto: float, tipo: str, categoria: str, descripcion: str = "", fecha: str = None, moneda: str = "PEN") -> str:
         """Registra un nuevo movimiento (ingreso o egreso) en la cuenta de finanzas del usuario.
         
         Args:
@@ -795,6 +795,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
             categoria: Clasificación estricta. Elegir estrictamente entre: 'Comida', 'Transporte', 'Sueldo', 'Hogar', 'Entretenimiento', 'Otros'.
             descripcion: Detalle opcional del movimiento (ej: Almuerzo de trabajo).
             fecha: Fecha en formato AAAA-MM-DD. Si no se especifica, se usará la de hoy.
+            moneda: Código de la moneda (PEN, USD, EUR). Por defecto PEN.
         """
         if monto <= 0:
             return "Error: El monto debe ser positivo."
@@ -812,11 +813,23 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
         if not fecha_str:
             fecha_str = obtener_fecha_hora_lima().strftime("%Y-%m-%d")
             
+        moneda_clean = moneda.upper().strip() if moneda else "PEN"
+        monto_final = monto
+        tc_info = ""
+        
+        if moneda_clean != "PEN":
+            try:
+                tasa = await consultar_tipo_cambio(moneda_clean, "PEN")
+                monto_final = monto * tasa
+                tc_info = f" [Equiv. a {moneda_clean} {monto:.2f} con T.C. {tasa:.4f}]"
+            except Exception as e:
+                logger.error(f"Error al convertir moneda en bot registrar_transaccion: {e}")
+            
         doc_data = {
-            "monto": monto,
+            "monto": float(monto_final),
             "tipo": tipo_clean,
             "categoria": cat_clean,
-            "descripcion": descripcion,
+            "descripcion": f"{descripcion or ''}{tc_info}".strip(),
             "fecha": fecha_str,
             "fecha_registro": obtener_fecha_hora_lima().isoformat()
         }
@@ -824,8 +837,8 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
         try:
             ref = db.collection("usuarios").document(uid).collection("transacciones").document()
             await ref.set(doc_data)
-            await actualizar_resumen_consolidado(uid, monto, tipo_clean, cat_clean, "adicionar")
-            return f"Éxito: Transacción de {tipo_clean} registrada por S/. {monto:.2f} en '{cat_clean}' ({descripcion or 'Sin descripción'}) con fecha {fecha_str}."
+            await actualizar_resumen_consolidado(uid, doc_data["monto"], tipo_clean, cat_clean, "adicionar")
+            return f"Éxito: Transacción de {tipo_clean} registrada por S/. {monto_final:.2f} en '{cat_clean}' ({doc_data['descripcion'] or 'Sin descripción'}) con fecha {fecha_str}."
         except Exception as e:
             return f"Error al guardar en base de datos: {e}"
 
@@ -1084,7 +1097,8 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                             "tipo": {"type": "STRING", "description": "Debe ser estrictamente 'ingreso' o 'egreso'."},
                             "categoria": {"type": "STRING", "description": "Clasificación estricta. Elegir entre: 'Comida', 'Transporte', 'Sueldo', 'Hogar', 'Entretenimiento', 'Otros'."},
                             "descripcion": {"type": "STRING", "description": "Detalle opcional del movimiento (ej: Almuerzo de trabajo)."},
-                            "fecha": {"type": "STRING", "description": "Fecha en formato AAAA-MM-DD. Si no se especifica, usar hoy."}
+                            "fecha": {"type": "STRING", "description": "Fecha en formato AAAA-MM-DD. Si no se especifica, usar hoy."},
+                            "moneda": {"type": "STRING", "description": "Código de la moneda (PEN, USD, EUR). Por defecto PEN."}
                         },
                         "required": ["monto", "tipo", "categoria"]
                     }
@@ -1287,13 +1301,25 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                             categoria = args.get("categoria", "Otros")
                             descripcion = args.get("descripcion", "")
                             fecha = args.get("fecha", obtener_fecha_hora_lima().strftime("%Y-%m-%d"))
+                            moneda = args.get("moneda", "PEN").upper()
+                            
+                            monto_soles = monto
+                            if "S/. " in result:
+                                try:
+                                    monto_soles = float(result.split("S/. ")[1].split(" ")[0])
+                                except Exception:
+                                    pass
+                                    
+                            original_info = ""
+                            if moneda != "PEN":
+                                original_info = f" ({moneda} {monto:.2f})"
                             
                             emoji_tipo = "💵" if tipo == "ingreso" else "💸"
                             tipo_label = "Ingreso" if tipo == "ingreso" else "Egreso"
                             
                             friendly_msg = f"✨ *¡Transacción Registrada!* ✨\n\n" \
                                            f"{emoji_tipo} *Tipo:* {tipo_label}\n" \
-                                           f"💰 *Monto:* S/. {monto:.2f}\n" \
+                                           f"💰 *Monto:* S/. {monto_soles:.2f}{original_info}\n" \
                                            f"🏷️ *Categoría:* {categoria}\n" \
                                            f"💬 *Detalle:* {descripcion or 'Sin descripción'}\n" \
                                            f"📅 *Fecha:* {fecha}\n\n" \
