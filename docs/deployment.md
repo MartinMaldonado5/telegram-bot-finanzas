@@ -120,3 +120,38 @@ Asegúrate de que tu servicio en Cloud Run tenga configuradas las siguientes var
 *   `TELEGRAM_BOT_TOKEN`: El token exclusivo proporcionado por `@BotFather`.
 *   `GEMINI_API_KEY`: Tu clave de API de Gemini (obtenida gratis en Google AI Studio).
 *   `GOOGLE_CLOUD_PROJECT`: El ID del proyecto de Google Cloud (inyectado automáticamente por el entorno de Cloud Run para conectar a Firestore y Pub/Sub).
+
+---
+
+## 5. Despliegue Continuo (CI/CD) Automático con Git Push y Cloud Build
+
+Para optimizar el flujo de desarrollo y evitar tener que ejecutar comandos `gcloud` manuales localmente, el proyecto implementa un pipeline de **Integración y Despliegue Continuo (CI/CD)** a través de **Google Cloud Build**.
+
+### El Archivo de Configuración de Compilación (`cloudbuild.yaml`)
+En la raíz del repositorio se encuentra el archivo `cloudbuild.yaml` que le indica de forma exacta e inalterable a la nube de Google cómo compilar y desplegar tu aplicación en cada cambio:
+* **Paso 1**: Compila la imagen de Docker utilizando el `Dockerfile` de producción y la etiqueta con el SHA del commit único de Git.
+* **Paso 2**: Sube la imagen a tu repositorio privado en **Artifact Registry**.
+* **Paso 3**: Despliega la imagen compilada a **Cloud Run** manteniendo la configuración premium (`--min-instances=1`, `--no-cpu-throttling`).
+
+### Cómo Habilitarlo en la Consola de Google Cloud (Una Sola Vez)
+1. Ve a la consola de [Cloud Run](https://console.cloud.google.com/run).
+2. Haz clic en tu servicio **`control-finanzas`**.
+3. En la barra superior, haz clic en **Set Up Continuous Deployment** *(Configurar despliegue continuo)*.
+4. Selecciona **GitHub** como proveedor de repositorio y autoriza tu cuenta.
+5. Selecciona el repositorio: **`MartinMaldo592/control-finanzas-inteligente`**.
+6. En la configuración de compilación, especifica:
+   * **Rama**: `^main$` *(para que solo compile ante commits empujados a la rama principal)*.
+   * **Configuración**: Elige la opción **Cloud Build Configuration file (yaml or json)** e ingresa la ruta del archivo: `/cloudbuild.yaml`.
+7. Haz clic en **Save** *(Guardar)*.
+
+### Flujo de Trabajo del Desarrollador / Agentes de IA
+A partir de este punto, cualquier desarrollador humano o **Agente de IA** que realice cambios en el código local no debe ejecutar comandos de despliegue manual. Simplemente debe empujar sus commits a la rama `main` en GitHub:
+
+```bash
+git add .
+git commit -m "feat: mi nueva característica"
+git push origin main
+```
+
+**Google Cloud detectará el commit al instante, compilará la aplicación en la nube de forma transparente y redesplegará el backend en menos de 2 minutos.** Puedes monitorear el progreso de cada compilación en la consola de **Cloud Build -> History**.
+
