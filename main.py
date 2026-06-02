@@ -1503,8 +1503,11 @@ async def procesar_webhook_en_segundo_plano(chat_id: int, msg: dict):
             await enviar_mensaje_telegram(chat_id, "⚠️ No logré descargar la foto del recibo. Por favor intenta de nuevo.")
             return
             
-        await guardar_mensaje_historial(uid, "user", "[Recibo de compra]")
-        texto_usuario = ""
+            # Extraer texto acompañante (caption) si el usuario lo envió junto a la foto
+        caption = msg.get("caption", "").strip()
+        hist_text = f"[Foto de recibo] {caption}".strip() if caption else "[Foto de recibo]"
+        await guardar_mensaje_historial(uid, "user", hist_text)
+        texto_usuario = caption
     elif "voice" in msg:
         file_id = msg["voice"]["file_id"]
         # Informar que estamos procesando el audio
