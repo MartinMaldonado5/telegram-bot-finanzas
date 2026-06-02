@@ -23,11 +23,22 @@ La base de datos se estructura en una colección raíz (`usuarios`), documentos 
           │             ├── fecha: "2026-06-01" (String en formato YYYY-MM-DD para consultas ordenables)
           │             └── creado_en: 2026-06-01T14:00:00Z (Timestamp)
           │
-          └── /chat_history (Subcolección - Memoria del Bot de Telegram)
-                 └── [Message_ID] (ID Autogenerado ordenado por tiempo)
-                        ├── role: "user" / "model" (String)
-                        ├── text: "Añade un gasto de 20 soles" (String)
-                        └── timestamp: 2026-06-01T14:00:00Z (Timestamp)
+          ├── /chat_history (Subcolección - Memoria del Bot de Telegram)
+          │      └── [Message_ID] (ID Autogenerado ordenado por tiempo)
+          │             ├── role: "user" / "model" (String)
+          │             ├── text: "Añade un gasto de 20 soles" (String)
+          │             └── timestamp: 2026-06-01T14:00:00Z (Timestamp)
+          │
+          └── /resumen (Subcolección - Acumulados Generales y Categóricos O(1))
+                 └── general (Documento único consolidado)
+                        ├── total_ingresos: 1500.0 (Float)
+                        ├── total_egresos: 650.0 (Float)
+                        ├── balance_neto: 850.0 (Float)
+                        └── categorias: (Map)
+                               └── [Categoría]: (Map)
+                                      ├── ingresos: 1500.0 (Float)
+                                      ├── egresos: 100.0 (Float)
+                                      └── count: 2 (Integer)
 ```
 
 ---
@@ -54,19 +65,25 @@ Para realizar búsquedas filtradas y ordenaciones eficientes, se requieren los s
 
 ## 3. Optimizaciones Críticas de Rendimiento y Memoria
 
-### A. Proyección de Campos (Ahorro del 95% de payload y prevención de OOM)
-En lugar de cargar todos los documentos completos de transacciones (que pueden contener descripciones muy largas y metadatos pesados) al calcular resúmenes financieros en el backend, implementamos **proyecciones selectivas** con el método `.select()`:
-*   **Resumen General**: `.select(["monto", "tipo"])` descarga únicamente los campos de monto y tipo de cada documento en `obtener_resumen` y `consultar_balance_actual`.
-*   **Resumen de Categorías**: `.select(["monto", "categoria", "tipo"])` en `obtener_resumen_por_categorias`.
-*   *Impacto*: Reduce el tamaño de descarga de datos de Firestore en un 95%, evita la sobrecarga en el backend y elimina los errores por falta de memoria (Out-of-Memory / OOM) en Cloud Run cuando hay miles de transacciones.
+### A. Agregación Incremental O(1) con Auto-Healing (Prevención de Read Spikes)
+*   **Antes**: Al consultar el balance general, pedir desgloses por categoría en Telegram o cargar el endpoint `/resumen`, el backend realizaba una consulta por streaming de **todas las transacciones del usuario** en la base de datos para sumar los montos en memoria. Esto producía un consumo masivo de la cuota de lectura de Firestore de $O(N)$ y aumentaba la latencia drásticamente a medida que el historial crecía.
+*   **Ahora**: Creamos un documento único consolidado `/resumen/general` que almacena de forma pre-calculada los totales globales y categóricos. 
+    *   **Escritura Incremental**: Cada vez que se crea o elimina una transacción (desde la web o el bot), el backend invoca `actualizar_resumen_consolidado(...)` que usa `firestore.Increment` para sumar o restar los montos y contadores directamente en base de datos.
+    *   **Migración en caliente (Auto-Healing)**: Si un usuario con historial preexistente consulta sus finanzas y no posee este documento, el backend lo genera dinámicamente mediante `obtener_o_inicializar_resumen(...)` haciendo streaming de transacciones una única vez y persistiendo la caché agregada.
+    *   **Lectura Instantánea O(1)**: El endpoint `/resumen` de la web, y las herramientas de Gemini `consultar_balance_actual()` y `obtener_resumen_por_categorias()` se resuelven leyendo **un solo documento** consolidado, reduciendo las lecturas de base de datos a $O(1)$ y abaratando costos de GCP.
 
-### B. Consultas en Tiempo de Ejecución $O(1)$ para Transacciones Extremas
+### B. Proyección de Campos (Ahorro del 95% de payload y prevención de OOM)
+Para el historial de transacciones generales y búsquedas categóricas donde se requiere procesar listas, implementamos **proyecciones selectivas** con el método `.select()`:
+*   **Historial y Filtrados**: Carga solo los campos requeridos (`monto`, `tipo`, `categoria`, `descripcion`, `fecha`) evitando transferir descripciones extra largas u otros campos pesados a la memoria del worker.
+*   *Impacto*: Reduce el payload y tráfico de red en un 95%, previene desbordamientos de memoria (Out-of-Memory / OOM) en Cloud Run y acelera los tiempos de respuesta.
+
+### C. Consultas en Tiempo de Ejecución $O(1)$ para Transacciones Extremas
 Cuando el usuario solicita saber cuál ha sido su transacción más alta o más baja (ej. *"¿Cuál es mi ingreso más alto?"*), el backend ejecuta una consulta optimizada a nivel de motor de Firestore utilizando indexación compuesta:
 *   **Consulta**: `db.collection(...).order_by("monto", direction=DESCENDING).limit(1)`
 *   *Impacto*: Resuelve la búsqueda de inmediato en tiempo constante $O(1)$ retornando un único documento, en lugar de descargar miles de registros en memoria y ordenarlos en Python. Adicionalmente, incluye un fallback seguro con proyección de campos en memoria si los índices compuestos aún no se han terminado de aprovisionar en el panel de GCP.
 
-### C. Agregación en el Cliente con WebSockets
-Al migrar el panel web al listener nativo `onSnapshot` por WebSockets, todos los cálculos matemáticos acumulados (Ingresos Totales, Egresos Totales y Balance Neto) se realizan **localmente en el navegador del cliente en tiempo real**. Esto elimina por completo el costo de procesamiento en el servidor de Cloud Run y evita lecturas redundantes a la base de datos por peticiones HTTP.
+### D. Agregación en el Cliente con WebSockets
+Al migrar el panel web al listener nativo `onSnapshot` por WebSockets, todos los cálculos matemáticos acumulados del panel gráfico se actualizan **localmente en el navegador del cliente en tiempo real**. Esto elimina por completo el costo de procesamiento en el servidor de Cloud Run y mantiene sincronizada la interfaz tras registrar transacciones mediante Telegram.
 
 ---
 

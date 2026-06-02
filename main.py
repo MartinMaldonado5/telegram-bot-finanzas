@@ -12,8 +12,6 @@ from typing import Optional, List
 import httpx
 import random
 import string
-import tempfile
-import subprocess
 import base64
 import json
 import hashlib
@@ -22,7 +20,6 @@ from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from google.cloud import firestore
-from google.cloud import speech
 from google.cloud import pubsub_v1
 from google import genai
 from google.genai import types
@@ -117,6 +114,101 @@ except Exception as e:
     db = None
     logger.error(f"No se pudo conectar a Firestore: {e}")
 
+async def obtener_o_inicializar_resumen(uid: str) -> dict:
+    """
+    Obtiene el resumen consolidado en O(1) lecturas.
+    Si no existe, se calcula en caliente (migración auto-healing para retrocompatibilidad)
+    y se guarda en la base de datos de forma permanente.
+    """
+    if not db:
+        return {}
+    try:
+        ref_resumen = db.collection("usuarios").document(uid).collection("resumen").document("general")
+        doc_snap = await ref_resumen.get()
+        if doc_snap.exists:
+            return doc_snap.to_dict()
+            
+        # MIGRACIÓN AUTO-HEALING: Calcular a partir de las transacciones existentes
+        logger.info(f"⚡ MIGRACIÓN: Inicializando en caliente resumen consolidado para el usuario: {uid}")
+        total_ingresos = 0.0
+        total_egresos = 0.0
+        categorias = {}
+        
+        docs = db.collection("usuarios").document(uid).collection("transacciones").select(["monto", "tipo", "categoria"]).stream()
+        async for doc in docs:
+            data = doc.to_dict()
+            monto = float(data.get("monto", 0.0))
+            tipo = data.get("tipo", "").lower()
+            categoria = data.get("categoria", "Otros").strip()
+            
+            if not categoria:
+                categoria = "Otros"
+                
+            if categoria not in categorias:
+                categorias[categoria] = {"ingresos": 0.0, "egresos": 0.0, "count": 0}
+                
+            categorias[categoria]["count"] += 1
+            if tipo == "ingreso":
+                total_ingresos += monto
+                categorias[categoria]["ingresos"] += monto
+            elif tipo == "egreso":
+                total_egresos += monto
+                categorias[categoria]["egresos"] += monto
+                
+        balance_neto = total_ingresos - total_egresos
+        resumen_data = {
+            "total_ingresos": total_ingresos,
+            "total_egresos": total_egresos,
+            "balance_neto": balance_neto,
+            "categorias": categorias
+        }
+        
+        await ref_resumen.set(resumen_data)
+        logger.info(f"✨ MIGRACIÓN EXITOSA: Resumen general creado para {uid}.")
+        return resumen_data
+    except Exception as e:
+        logger.error(f"Error al obtener o inicializar resumen para {uid}: {e}")
+        return {}
+
+async def actualizar_resumen_consolidado(uid: str, monto: float, tipo: str, categoria: str, operacion: str = "adicionar"):
+    """
+    Actualiza de forma incremental e incrementalmente en O(1) el resumen consolidado del usuario.
+    operacion: 'adicionar' (al registrar) o 'eliminar' (al borrar)
+    """
+    if not db:
+        return
+    try:
+        signo = 1 if operacion == "adicionar" else -1
+        monto_ajustado = float(monto) * signo
+        
+        inc_ingresos = monto_ajustado if tipo == "ingreso" else 0.0
+        inc_egresos = monto_ajustado if tipo == "egreso" else 0.0
+        inc_neto = inc_ingresos - inc_egresos
+        
+        # Asegurarse de que el resumen exista (si no, se inicializa primero)
+        await obtener_o_inicializar_resumen(uid)
+        
+        ref_resumen = db.collection("usuarios").document(uid).collection("resumen").document("general")
+        
+        categoria_clean = categoria.strip() if categoria else "Otros"
+        if not categoria_clean:
+            categoria_clean = "Otros"
+            
+        data_update = {
+            "total_ingresos": firestore.Increment(inc_ingresos),
+            "total_egresos": firestore.Increment(inc_egresos),
+            "balance_neto": firestore.Increment(inc_neto),
+            f"categorias.{categoria_clean}.ingresos": firestore.Increment(inc_ingresos),
+            f"categorias.{categoria_clean}.egresos": firestore.Increment(inc_egresos),
+            f"categorias.{categoria_clean}.count": firestore.Increment(1 * signo)
+        }
+        
+        await ref_resumen.set(data_update, merge=True)
+        logger.info(f"📊 Resumen consolidado {operacion} exitosamente para {uid}. Cambio Neto: S/. {inc_neto:.2f}")
+    except Exception as e:
+        logger.error(f"Error al actualizar de forma incremental el resumen para {uid}: {e}")
+
+
 # Cliente HTTP persistente para reutilización de conexiones con Gemini y Telegram (Socket Keep-Alive)
 http_client = httpx.AsyncClient(timeout=90.0)
 
@@ -183,10 +275,10 @@ async def crear_transaccion(trans: Transaction, usuario=Depends(obtener_usuario_
         "fecha": fecha_str,
         "fecha_registro": obtener_fecha_hora_lima().isoformat()
     }
-    
     try:
         ref = db.collection("usuarios").document(uid).collection("transacciones").document()
         await ref.set(doc_data)
+        await actualizar_resumen_consolidado(uid, doc_data["monto"], doc_data["tipo"], doc_data["categoria"], "adicionar")
         return {
             "id": ref.id,
             "monto": doc_data["monto"],
@@ -237,7 +329,13 @@ async def eliminar_transaccion(id: str, usuario=Depends(obtener_usuario_actual))
         if not doc_snap.exists:
             raise HTTPException(status_code=404, detail="La transacción no existe en tu cuenta.")
         
+        data = doc_snap.to_dict()
+        monto = float(data.get("monto", 0.0))
+        tipo = data.get("tipo", "").lower()
+        categoria = data.get("categoria", "Otros")
+        
         await ref.delete()
+        await actualizar_resumen_consolidado(uid, monto, tipo, categoria, "eliminar")
         return {"resultado": "eliminado", "id": id}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error al borrar: {e}")
@@ -250,21 +348,11 @@ async def obtener_resumen(usuario=Depends(obtener_usuario_actual)):
     
     uid = usuario["uid"]
     try:
-        # Optimización: Carga únicamente los campos 'monto' y 'tipo' reduciendo el payload de Firestore en un 95%
-        docs = db.collection("usuarios").document(uid).collection("transacciones").select(["monto", "tipo"]).stream()
-        total_ingresos = 0.0
-        total_egresos = 0.0
-        
-        async for doc in docs:
-            data = doc.to_dict()
-            tipo = data.get("tipo", "").lower()
-            monto = float(data.get("monto", 0.0))
-            if tipo == "ingreso":
-                total_ingresos += monto
-            elif tipo == "egreso":
-                total_egresos += monto
-        
-        balance_neto = total_ingresos - total_egresos
+        # Carga el resumen consolidado en O(1) lecturas utilizando el helper auto-healing
+        resumen_data = await obtener_o_inicializar_resumen(uid)
+        total_ingresos = float(resumen_data.get("total_ingresos", 0.0))
+        total_egresos = float(resumen_data.get("total_egresos", 0.0))
+        balance_neto = float(resumen_data.get("balance_neto", 0.0))
         
         nombre = usuario.get("name", "Usuario")
         if balance_neto < 0:
@@ -546,6 +634,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
         try:
             ref = db.collection("usuarios").document(uid).collection("transacciones").document()
             await ref.set(doc_data)
+            await actualizar_resumen_consolidado(uid, monto, tipo_clean, cat_clean, "adicionar")
             return f"Éxito: Transacción de {tipo_clean} registrada por S/. {monto:.2f} en '{cat_clean}' ({descripcion or 'Sin descripción'}) con fecha {fecha_str}."
         except Exception as e:
             return f"Error al guardar en base de datos: {e}"
@@ -553,20 +642,10 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     async def consultar_balance_actual() -> str:
         """Consulta el saldo neto, ingresos totales y egresos totales acumulados del usuario en Firestore."""
         try:
-            # Optimización: Proyección de campos select(['monto', 'tipo']) para evitar transferir documentos enteros
-            docs = db.collection("usuarios").document(uid).collection("transacciones").select(["monto", "tipo"]).stream()
-            total_ingresos = 0.0
-            total_egresos = 0.0
-            async for doc in docs:
-                data = doc.to_dict()
-                tipo = data.get("tipo", "").lower()
-                monto = float(data.get("monto", 0.0))
-                if tipo == "ingreso":
-                    total_ingresos += monto
-                elif tipo == "egreso":
-                    total_egresos += monto
-            
-            balance_neto = total_ingresos - total_egresos
+            resumen_data = await obtener_o_inicializar_resumen(uid)
+            total_ingresos = float(resumen_data.get("total_ingresos", 0.0))
+            total_egresos = float(resumen_data.get("total_egresos", 0.0))
+            balance_neto = float(resumen_data.get("balance_neto", 0.0))
             return f"Balance Neto: S/. {balance_neto:.2f} | Ingresos Totales: S/. {total_ingresos:.2f} | Egresos Totales: S/. {total_egresos:.2f}"
         except Exception as e:
             return f"Error al consultar balance: {e}"
@@ -666,29 +745,23 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     async def obtener_resumen_por_categorias() -> str:
         """Genera un desglose detallado de los gastos e ingresos del usuario agrupados por cada categoría."""
         try:
-            # Optimización: Proyección select(['monto', 'tipo', 'categoria']) para ahorrar RAM
-            docs = db.collection("usuarios").document(uid).collection("transacciones").select(["monto", "tipo", "categoria"]).stream()
-            categorias = {}
-            async for doc in docs:
-                data = doc.to_dict()
-                cat = data.get("categoria", "Otros")
-                tipo = data.get("tipo", "").lower()
-                monto = float(data.get("monto", 0))
-                if cat not in categorias:
-                     categorias[cat] = {"ingresos": 0.0, "egresos": 0.0, "count": 0}
-                categorias[cat]["count"] += 1
-                if tipo == "ingreso":
-                     categorias[cat]["ingresos"] += monto
-                elif tipo == "egreso":
-                     categorias[cat]["egresos"] += monto
-            
+            resumen_data = await obtener_o_inicializar_resumen(uid)
+            categorias = resumen_data.get("categorias", {})
             if not categorias:
                 return "VACIO|No hay transacciones registradas."
             
             lines = []
-            for cat, vals in sorted(categorias.items(), key=lambda x: x[1]["egresos"], reverse=True):
-                neto = vals["ingresos"] - vals["egresos"]
-                lines.append(f"{cat}|{vals['count']}|{vals['ingresos']:.2f}|{vals['egresos']:.2f}|{neto:.2f}")
+            for cat, vals in sorted(categorias.items(), key=lambda x: float(x[1].get("egresos", 0.0)), reverse=True):
+                count = vals.get("count", 0)
+                if count <= 0:
+                    continue
+                ing = float(vals.get("ingresos", 0.0))
+                egr = float(vals.get("egresos", 0.0))
+                neto = ing - egr
+                lines.append(f"{cat}|{count}|{ing:.2f}|{egr:.2f}|{neto:.2f}")
+            
+            if not lines:
+                return "VACIO|No hay transacciones registradas."
             return "RESUMEN|" + ";".join(lines)
         except Exception as e:
             return f"ERROR|Error al generar resumen: {e}"
@@ -1125,9 +1198,9 @@ async def procesar_webhook_en_segundo_plano(chat_id: int, msg: dict):
             
     await enviar_mensaje_telegram(chat_id, respuesta_agente)
 
-# 7. Endpoint POST: Recibir Webhooks de Telegram (Recepción ultra-rápida y encolado en Pub/Sub)
+# 7. Endpoint POST: Recibir Webhooks de Telegram (Recepción ultra-rápida y fallback local)
 @app.post("/telegram-webhook", tags=["Telegram"])
-async def telegram_webhook(request: Request):
+async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     try:
         payload = await request.json()
     except Exception:
@@ -1136,20 +1209,19 @@ async def telegram_webhook(request: Request):
     if "message" not in payload:
         return {"status": "ignored"}
         
-    # Encolar en Pub/Sub de forma asíncrona en menos de 15ms
+    # Encolar en Pub/Sub de forma asíncrona
     enqueued = await publicar_en_pubsub(payload)
     if not enqueued:
-        logger.error("No se pudo encolar el mensaje en Pub/Sub")
+        logger.warning("Pub/Sub no disponible o falló. Procesando mensaje localmente con BackgroundTasks...")
+        msg = payload["message"]
+        chat_id = msg["chat"]["id"]
+        background_tasks.add_task(procesar_webhook_en_segundo_plano, chat_id, msg)
+        return {"status": "processed_locally"}
         
     return {"status": "accepted"}
 
-# 8. Endpoint POST Worker: Invocado asíncronamente por GCP Pub/Sub
-@app.post("/telegram-webhook-worker/{secret}", tags=["Telegram"])
-async def telegram_webhook_worker(secret: str, request: Request, background_tasks: BackgroundTasks):
-    if secret != SECRET_TOKEN:
-        logger.error("Intento de acceso no autorizado al worker de Telegram con token secreto inválido.")
-        raise HTTPException(status_code=401, detail="No autorizado.")
-        
+# Núcleo de lógica común para procesar el worker de Pub/Sub
+async def procesar_webhook_worker_core(request: Request, background_tasks: BackgroundTasks):
     try:
         payload = await request.json()
     except Exception:
@@ -1177,3 +1249,26 @@ async def telegram_webhook_worker(secret: str, request: Request, background_task
     background_tasks.add_task(procesar_webhook_en_segundo_plano, chat_id, msg)
     
     return {"status": "processed"}
+
+# 8. Endpoint POST Worker Seguro: Validado mediante cabecera HTTP 'X-Webhook-Secret'
+@app.post("/telegram-webhook-worker", tags=["Telegram"])
+async def telegram_webhook_worker_secure(request: Request, background_tasks: BackgroundTasks):
+    secret_header = request.headers.get("X-Webhook-Secret")
+    if not secret_header or secret_header != SECRET_TOKEN:
+        logger.error("Acceso denegado: Token secreto no provisto o inválido en cabecera 'X-Webhook-Secret'.")
+        raise HTTPException(status_code=401, detail="No autorizado.")
+        
+    return await procesar_webhook_worker_core(request, background_tasks)
+
+# 8b. Endpoint POST Worker Legado: Invocado asíncronamente por GCP Pub/Sub (Deprecado)
+@app.post("/telegram-webhook-worker/{secret}", tags=["Telegram"])
+async def telegram_webhook_worker_legacy(secret: str, request: Request, background_tasks: BackgroundTasks):
+    if secret != SECRET_TOKEN:
+        logger.error("Intento de acceso no autorizado al worker legado con token secreto inválido.")
+        raise HTTPException(status_code=401, detail="No autorizado.")
+        
+    logger.warning("Uso de endpoint legado para el worker. Por favor, actualiza la suscripción push para usar el header 'X-Webhook-Secret'.")
+    return await procesar_webhook_worker_core(request, background_tasks)
+
+
+

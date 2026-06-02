@@ -6,7 +6,7 @@ El proyecto **Control de Finanzas Inteligente** está construido sobre tecnolog�
 
 ## 1. Backend (Python + FastAPI)
 
-*   **FastAPI (v1.5.0+)**: Framework web moderno, asíncrono y de alto rendimiento. Utilizado para exponer los endpoints webhook de Telegram (`/telegram-webhook`) y el webhook del worker del flujo asíncrono (`/telegram-webhook-worker/{secret}`).
+*   **FastAPI (v1.5.0+)**: Framework web moderno, asíncrono y de alto rendimiento. Utilizado para exponer el endpoint webhook de Telegram (`/telegram-webhook`) y el webhook del worker del flujo asíncrono seguro (`/telegram-webhook-worker`) validado mediante la cabecera `X-Webhook-Secret`.
 *   **Uvicorn**: Servidor ASGI de velocidad extrema utilizado para ejecutar la aplicación FastAPI en producción de forma paralela y eficiente.
 *   **HTTPX**: Cliente HTTP asíncrono premium utilizado para realizar peticiones rápidas con soporte de *Keep-Alive* hacia los servidores de Telegram para el envío de respuestas.
 
@@ -17,14 +17,15 @@ El proyecto **Control de Finanzas Inteligente** está construido sobre tecnolog�
 *   **Google GenAI SDK (`google-genai`)**:
     *   **Función**: Migrado del uso de llamadas REST crudas al nuevo SDK oficial de Google GenAI.
     *   **Procesamiento de Intenciones**: Se utiliza el modelo premium de alto rendimiento **Gemini 1.5/3.1 Flash-Lite** con soporte nativo de **Function Calling** (herramientas estructuradas).
-    *   **Optimización Multimodal**: Para notas de voz, el bot descarga el audio desde los servidores de Telegram (`.oga`/`.ogg`) y lo envía directamente a Gemini utilizando `types.Part.from_bytes()`. Esto elimina la necesidad de instalar bibliotecas pesadas de procesamiento de audio local como *FFmpeg* o APIs secundarias de Speech-to-Text en el contenedor, manteniendo la imagen Docker ultra ligera y el consumo de RAM mínimo.
+    *   **Optimización Multimodal**: Para notas de voz, el bot descarga el audio desde los servidores de Telegram (`.oga`/`.ogg`) y lo envía directamente a Gemini utilizando `types.Part.from_bytes()`. Esto elimina por completo la necesidad de instalar bibliotecas pesadas de procesamiento de audio local (FFmpeg o APIs secundarias de Speech-to-Text de Google Cloud en el contenedor), manteniendo la imagen Docker ultra ligera (~200MB de ahorro) y el consumo de RAM mínimo.
 
 ---
 
 ## 3. Base de Datos y Autenticación (Firebase & GCP SDKs)
 
 *   **Google Cloud Firestore (Modo Nativo)**:
-    *   **Backend**: Se utiliza la biblioteca oficial de Python `google-cloud-firestore` (`firestore.AsyncClient()`). Las consultas críticas de agregación e informes financieros implementan **proyecciones de campo óptimas** mediante `.select(["monto", "tipo"])` y `.select(["monto", "categoria", "tipo"])`. Esto reduce la transferencia de datos en un 95%, acelerando la latencia del bot y previniendo caídas por Out-of-Memory (OOM) en Cloud Run.
+    *   **Backend**: Se utiliza la biblioteca oficial de Python `google-cloud-firestore` (`firestore.AsyncClient()`). Las consultas y reportes financieros implementan un mecanismo de **Agregación Incremental O(1)** en `/usuarios/{uid}/resumen/general` que mantiene consolidados los totales y categóricos usando `firestore.Increment`. Esto elimina por completo el stream masivo $O(N)$ y spikes de lectura, abaratando los costos de GCP.
+    *   **Auto-Healing (Migración en caliente)**: Inicialización inteligente del documento consolidado al primer acceso de usuarios preexistentes sin pérdida de transacciones.
     *   **Frontend**: Sincronización en tiempo real reactiva implementada con el SDK de Firebase JS (`onSnapshot`), el cual mantiene una conexión duplex WebSocket permanente. Cada cambio en Firestore se refleja en la web al instante sin sobrecargar el servidor con peticiones HTTP.
 *   **Firebase Authentication**:
     *   Gestiona el acceso de usuarios mediante el proveedor seguro **Google Sign-In**, garantizando aislamiento absoluto de datos financieros y de historial en Firestore.

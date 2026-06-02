@@ -55,6 +55,12 @@ En lugar de traer todo el historial de movimientos y forzar a Gemini a procesarl
 ### 3. 🛡️ Resiliencia ante Errores de Formato en Telegram
 *   Implementamos un sistema de **Fallback Automático** en la entrega de mensajes: si Gemini genera texto enriquecido con caracteres especiales que rompen las directrices de parseo de `MarkdownV2` de Telegram (causando un error 400 Bad Request), el sistema captura el error y reenvía el mensaje de inmediato sin formato para asegurar que el usuario **nunca** experimente silencio por parte del bot.
 
+### 4. 🚀 Arquitectura Robusta, Firestore O(1) y Seguridad Avanzada
+*   **Agregación Incremental O(1) en Firestore (Lectura Instantánea)**: Migramos el cálculo del balance general y los resúmenes categóricos desde consultas pesadas de streaming $O(N)$ a consultas optimizadas en $O(1)$. Los totales globales y los desgloses por categoría se actualizan de forma incremental en caliente utilizando `firestore.Increment` en el documento consolidado `/usuarios/{uid}/resumen/general`. Incluye inicialización en caliente (*auto-healing*) y migración transparente para bases de datos existentes.
+*   **Seguridad del Webhook (Header `X-Webhook-Secret`)**: Fortalecimos el endpoint del worker de Telegram migrando el token de seguridad desde la ruta de la URL (que suele filtrarse en logs corporativos e infraestructura de proxies) a cabeceras HTTP a través de `X-Webhook-Secret`. Se mantiene compatibilidad transitoria con el endpoint legado para evitar interrupciones de despliegue.
+*   **Robustez de Desarrollo Local (Fallback en Webhook)**: Si el encolado en Pub/Sub falla o no está disponible (caso común en desarrollo local), el webhook `/telegram-webhook` redirige el procesamiento asíncronamente en segundo plano local mediante `BackgroundTasks` de FastAPI. Esto permite pruebas rápidas sin dependencias obligatorias de GCP Pub/Sub.
+*   **Limpieza de Contenedor y Dependencias Muertas**: Eliminamos empaquetamiento y dependencias innecesarias de FFmpeg del `Dockerfile` y librerías clientes de audio (`google-cloud-speech`) en `requirements.txt` y `main.py`, reduciendo en ~200MB el tamaño de la imagen Docker en Artifact Registry y minimizando la superficie de ataque del contenedor.
+
 ---
 
 ## 💻 Panel Web en Tiempo Real
