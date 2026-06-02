@@ -789,14 +789,18 @@
         const db = getFirestore(app);
         const provider = new GoogleAuthProvider();
 
-        // Habilitar Persistencia e IndexedDB Offline de Firestore
-        enableMultiTabIndexedDbPersistence(db).catch((err) => {
-            if (err.code == 'failed-precondition') {
-                console.warn("La persistencia offline falló: Múltiples pestañas abiertas.");
-            } else if (err.code == 'unimplemented') {
-                console.warn("El navegador no soporta persistencia offline.");
-            }
-        });
+        // Habilitar Persistencia e IndexedDB Offline de Firestore de forma segura
+        try {
+            enableMultiTabIndexedDbPersistence(db).catch((err) => {
+                if (err.code == 'failed-precondition') {
+                    console.warn("La persistencia offline falló: Múltiples pestañas abiertas.");
+                } else if (err.code == 'unimplemented') {
+                    console.warn("El navegador no soporta persistencia offline.");
+                }
+            });
+        } catch (e) {
+            console.warn("Firestore offline persistence initialization error: ", e);
+        }
 
         window.userToken = null;
         let unsubscribeRealtime = null;
@@ -1048,11 +1052,15 @@
                 const timelineData = [];
 
                 sortedChron.forEach(t => {
-                    const change = t.tipo === "ingreso" ? t.monto : -t.monto;
-                    runningBalance += change;
-                    // Forzar zona horaria de Lima (UTC-5) para que coincida con la fecha local de visualización
-                    const timestamp = new Date(t.fecha + "T00:00:00-05:00").getTime();
-                    timelineData.push([timestamp, runningBalance]);
+                    if (t.fecha && t.fecha.length === 10) {
+                        const change = t.tipo === "ingreso" ? t.monto : -t.monto;
+                        runningBalance += change;
+                        // Forzar zona horaria de Lima (UTC-5) para que coincida con la fecha local de visualización
+                        const timestamp = new Date(t.fecha + "T00:00:00-05:00").getTime();
+                        if (!isNaN(timestamp)) {
+                            timelineData.push([timestamp, runningBalance]);
+                        }
+                    }
                 });
 
                 lineChart.updateSeries([{
@@ -1075,8 +1083,7 @@
             
             const q = query(
                 collection(db, "usuarios", uid, "transacciones"),
-                orderBy("fecha", "desc"),
-                orderBy("fecha_registro", "desc")
+                orderBy("fecha", "desc")
             );
 
             const container = document.getElementById("transactions-container");
@@ -1134,7 +1141,20 @@
                 }
             }, (error) => {
                 console.error("Error en listener onSnapshot de Firestore:", error);
-                container.innerHTML = `<div class="empty-state"><p>Error de conexión en tiempo real.</p></div>`;
+                container.innerHTML = `
+                    <div class="empty-state">
+                        <i class="fa-solid fa-triangle-exclamation" style="color:var(--danger); font-size:2.2rem; margin-bottom:1rem; text-shadow:0 0 15px var(--danger-glow);"></i>
+                        <p style="font-weight:600; color:var(--text-main); font-size:1.05rem;">Error de conexión en tiempo real</p>
+                        <p style="font-size:0.8rem; color:var(--text-muted); margin-top:0.5rem; max-width:320px; margin-inline:auto; line-height:1.4;">
+                            Detalle técnico: <strong>${error.message}</strong> (${error.code})
+                        </p>
+                        <div style="margin-top:1.5rem; padding:0.8rem; background:rgba(255,255,255,0.02); border:1px solid var(--card-border); border-radius:12px; font-size:0.75rem; color:var(--text-muted); text-align:left;">
+                            <strong style="color:var(--text-main); display:block; margin-bottom:0.25rem;">¿Cómo solucionarlo?</strong>
+                            • Si es <strong>permission-denied</strong>: Revisa y actualiza las Reglas de Seguridad en tu consola de Firebase.<br>
+                            • Si es <strong>failed-precondition</strong>: Se requiere habilitar un índice en la consola o limpiar la caché.
+                        </div>
+                    </div>
+                `;
             });
         }
 

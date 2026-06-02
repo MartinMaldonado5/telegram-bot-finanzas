@@ -303,23 +303,46 @@ async def generar_codigo_telegram(usuario=Depends(obtener_usuario_actual)):
 # Helpers para el procesamiento del Bot de Telegram
 
 # Caché en memoria global para evitar consultas repetitivas de lectura a Firestore
-TELEGRAM_UID_CACHE = {}
+# Mapea chat_id -> {"uid": uid, "name": name}
+TELEGRAM_USER_CACHE = {}
 
-async def obtener_uid_por_telegram(chat_id: int) -> Optional[str]:
+async def obtener_datos_usuario_telegram(chat_id: int) -> Optional[dict]:
     # Buscar en caché en memoria primero para máxima velocidad (~0ms)
-    if chat_id in TELEGRAM_UID_CACHE:
-        return TELEGRAM_UID_CACHE[chat_id]
+    if chat_id in TELEGRAM_USER_CACHE:
+        return TELEGRAM_USER_CACHE[chat_id]
         
     if not db:
         return None
     try:
+        # Obtenemos el documento completo para leer el uid (doc.id) y displayName de una sola lectura
         docs = db.collection("usuarios").where("telegram_chat_id", "==", chat_id).limit(1).stream()
         async for doc in docs:
             uid = doc.id
-            TELEGRAM_UID_CACHE[chat_id] = uid  # Guardar en caché para futuras peticiones
-            return uid
+            data = doc.to_dict()
+            name = data.get("displayName")
+            
+            # RETROCOMPATIBILIDAD: Si el displayName no existe en Firestore (usuario antiguo),
+            # lo recuperamos de Firebase Admin Auth de forma automática y transparente
+            if not name:
+                try:
+                    user_record = await asyncio.to_thread(auth.get_user, uid)
+                    name = user_record.display_name or "Usuario"
+                    
+                    # Actualizar en Firestore para persistencia permanente
+                    await db.collection("usuarios").document(uid).update({"displayName": name})
+                    logger.info(f"Migración en caliente exitosa: displayName '{name}' guardado para usuario antiguo {uid}.")
+                except Exception as auth_err:
+                    logger.error(f"Error al recuperar display_name de Firebase Auth para usuario {uid}: {auth_err}")
+                    name = "Usuario"
+            
+            user_info = {
+                "uid": uid,
+                "name": name
+            }
+            TELEGRAM_USER_CACHE[chat_id] = user_info  # Guardar en caché para futuras peticiones
+            return user_info
     except Exception as e:
-        logger.error(f"Error al buscar uid por telegram_chat_id: {e}")
+        logger.error(f"Error al buscar datos de usuario por telegram_chat_id: {e}")
     return None
 
 async def guardar_mensaje_historial(uid: str, role: str, text: str):
@@ -375,19 +398,24 @@ async def realizar_vinculacion(chat_id: int, texto_usuario: str) -> str:
         
         data_codigo = doc_codigo.to_dict()
         uid = data_codigo["uid"]
+        name = data_codigo.get("displayName", "Usuario")
         
-        # Guardar en el perfil del usuario (usando set con merge=True para crear el documento si no existe)
+        # Guardar en el perfil del usuario (incluyendo el displayName de Google)
         await db.collection("usuarios").document(uid).set({
-            "telegram_chat_id": chat_id
+            "telegram_chat_id": chat_id,
+            "displayName": name
         }, merge=True)
         
-        # Registrar en la caché en memoria inmediatamente para evitar la primera consulta lenta
-        TELEGRAM_UID_CACHE[chat_id] = uid
+        # Registrar en la caché en memoria inmediatamente
+        TELEGRAM_USER_CACHE[chat_id] = {
+            "uid": uid,
+            "name": name
+        }
         
         # Eliminar el código usado
         await ref_codigo.delete()
         
-        return f"🎉 ¡Hola {data_codigo.get('displayName', 'Usuario')}! Tu cuenta de Telegram ha sido vinculada con éxito. Ya puedes enviarme mensajes de texto o notas de voz para controlar tus finanzas de forma segura. 🤖💼"
+        return f"🎉 ¡Hola {name}! Tu cuenta de Telegram ha sido vinculada con éxito. Ya puedes enviarme mensajes de texto o notas de voz para controlar tus finanzas de forma segura. 🤖💼"
     except Exception as e:
         return f"❌ Ocurrió un error al vincular la cuenta: {e}"
 
@@ -476,7 +504,7 @@ async def enviar_mensaje_telegram(chat_id: int, texto: str):
     except Exception as e:
         logger.error(f"Error al enviar mensaje a Telegram: {e}")
 
-async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str, audio_bytes: bytes = None, mime_type: str = None) -> str:
+async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str, nombre_usuario: str, audio_bytes: bytes = None, mime_type: str = None) -> str:
     import time
     t0 = time.time()
     # 1. Definición de herramientas dinámicas (Tools) contextualizadas al UID
@@ -691,7 +719,8 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     anteayer_lima = (ahora_lima - timedelta(days=2)).strftime("%Y-%m-%d")
     
     prompt_sistema = f"""Eres un asesor financiero experto y sumamente amigable.
-    Tu labor es procesar los mensajes de tu usuario, entender sus intenciones y ayudarle a gestionar sus finanzas usando tus herramientas de Firestore de forma impecable.
+    Tu labor es procesar los mensajes de tu usuario, cuyo nombre es {nombre_usuario}. Dirígete a él de forma personalizada por su nombre de manera natural, afectuosa y motivadora (por ejemplo: "¡Hola {nombre_usuario}!", "Entendido, {nombre_usuario}", "¡Excelente decisión de ahorro, {nombre_usuario}!").
+    Ayúdale a gestionar sus finanzas usando tus herramientas de Firestore de forma impecable.
     
     CONTEXTO DE TIEMPO Y FECHA ACTUAL EN LIMA, PERÚ (UTC-5):
     - Fecha de hoy: {fecha_hoy}
@@ -711,7 +740,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     4. Si el usuario pregunta por su transacción MÁS ALTA, MÁS BAJA, el mayor gasto, el mayor ingreso, el gasto más pequeño, etc., llama a 'buscar_transaccion_extrema' con el tipo_filtro y orden adecuados. NO uses listar_movimientos_recientes para esto.
     5. Si el usuario pregunta por transacciones de una categoría específica (ej: 'cuánto gasté en comida', 'mis gastos de transporte'), llama a 'buscar_transacciones_por_categoria'.
     6. Si el usuario pide un desglose, resumen por categorías, o quiere saber en qué gasta más, llama a 'obtener_resumen_por_categorias'.
-    7. Responde con un tono motivador, profesional y cercano, resumiendo el resultado de la acción que tomaste de forma amigable.
+    7. Responde con un tono motivador, profesional and cercano, resumiendo el resultado de la acción que tomaste de forma amigable.
     8. MEMORIA CONVERSACIONAL: Tienes acceso a los últimos mensajes de la conversación actual. Si el usuario te envía un dato faltante (como el monto o la categoría) en respuesta a una pregunta tuya o en un mensaje separado, debes unir ese dato con el contexto de los mensajes anteriores en la historia para deducir los parámetros y completar la transacción llamando a 'registrar_transaccion'. No le pidas datos al usuario si ya fueron provistos en mensajes anteriores.
     9. IMPORTANTE: Elige la herramienta MÁS ESPECÍFICA para cada consulta. No uses herramientas genéricas cuando existe una específica.
     """
@@ -1003,9 +1032,9 @@ async def procesar_webhook_en_segundo_plano(chat_id: int, msg: dict):
     # Enviar acción "escribiendo..." de inmediato para dar feedback rápido de recepción
     await enviar_accion_chat_telegram(chat_id, "typing")
     
-    # Obtener UID del usuario asíncronamente
-    uid = await obtener_uid_por_telegram(chat_id)
-    if not uid:
+    # Obtener UID y nombre del usuario asíncronamente
+    user_info = await obtener_datos_usuario_telegram(chat_id)
+    if not user_info:
         # Si el usuario envía comandos de vinculación o start, manejarlos sin estar vinculados aún
         texto_clean = ""
         if "text" in msg:
@@ -1044,6 +1073,9 @@ async def procesar_webhook_en_segundo_plano(chat_id: int, msg: dict):
     mime_type = None
     texto_usuario = ""
 
+    uid = user_info["uid"]
+    nombre_usuario = user_info["name"]
+
     if "voice" in msg:
         file_id = msg["voice"]["file_id"]
         # Informar que estamos procesando el audio
@@ -1074,7 +1106,7 @@ async def procesar_webhook_en_segundo_plano(chat_id: int, msg: dict):
     await enviar_accion_chat_telegram(chat_id, "typing")
         
     # Procesar con el Agente Inteligente de Gemini con herramientas de Firestore (soporta audio y texto)
-    respuesta_agente = await procesar_agente_inteligente(chat_id, texto_usuario, uid, audio_bytes, mime_type)
+    respuesta_agente = await procesar_agente_inteligente(chat_id, texto_usuario, uid, nombre_usuario, audio_bytes, mime_type)
     
     # Si fue audio, intentamos extraer la transcripción y actualizar el historial en Firestore
     if audio_bytes and mime_type:
