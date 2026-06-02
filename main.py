@@ -15,7 +15,7 @@ import string
 import base64
 import json
 import hashlib
-from fastapi import FastAPI, HTTPException, Depends, Request, BackgroundTasks
+from fastapi import FastAPI, HTTPException, Depends, Request, BackgroundTasks, UploadFile, File
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
@@ -208,6 +208,39 @@ async def actualizar_resumen_consolidado(uid: str, monto: float, tipo: str, cate
     except Exception as e:
         logger.error(f"Error al actualizar de forma incremental el resumen para {uid}: {e}")
 
+async def consultar_tipo_cambio(moneda_origen: str, moneda_destino: str = "PEN") -> float:
+    """
+    Consulta el tipo de cambio oficial en tiempo real entre dos monedas.
+    Retorna el factor de conversión (ej. cuántos Soles es 1 Dólar).
+    """
+    origen = moneda_origen.upper().strip()
+    destino = moneda_destino.upper().strip()
+    
+    if origen == destino:
+        return 1.0
+        
+    try:
+        res = await http_client.get(f"https://open.er-api.com/v6/latest/{origen}", timeout=10.0)
+        if res.status_code == 200:
+            data = res.json()
+            if data.get("result") == "success":
+                rates = data.get("rates", {})
+                rate = rates.get(destino)
+                if rate:
+                    return float(rate)
+    except Exception as e:
+        logger.error(f"Error al consultar API de tipo de cambio: {e}")
+        
+    # Fallback estático estructurado para resiliencia offline/local
+    fallbacks = {
+        ("USD", "PEN"): 3.75,
+        ("EUR", "PEN"): 4.05,
+        ("USD", "EUR"): 0.92,
+        ("PEN", "USD"): 0.27,
+    }
+    return fallbacks.get((origen, destino), 1.0)
+
+
 
 # Cliente HTTP persistente para reutilización de conexiones con Gemini y Telegram (Socket Keep-Alive)
 http_client = httpx.AsyncClient(timeout=90.0)
@@ -243,6 +276,7 @@ class Transaction(BaseModel):
     categoria: str = Field(..., description="Categoría (ej: Comida, Sueldo, etc.)")
     descripcion: Optional[str] = Field("", description="Descripción opcional")
     fecha: Optional[str] = Field(None, description="Fecha (AAAA-MM-DD)")
+    moneda: Optional[str] = Field("PEN", description="Moneda de transacción")
 
 class TransactionResponse(Transaction):
     id: str
@@ -267,11 +301,20 @@ async def crear_transaccion(trans: Transaction, usuario=Depends(obtener_usuario_
     if not fecha_str:
         fecha_str = obtener_fecha_hora_lima().strftime("%Y-%m-%d")
     
+    moneda = trans.moneda or "PEN"
+    monto_final = trans.monto
+    original_monto_str = ""
+    
+    if moneda.upper() != "PEN":
+        tasa = await consultar_tipo_cambio(moneda, "PEN")
+        monto_final = trans.monto * tasa
+        original_monto_str = f" [Equiv. a {moneda.upper()} {trans.monto:.2f} con T.C. {tasa:.4f}]"
+        
     doc_data = {
-        "monto": trans.monto,
+        "monto": float(monto_final),
         "tipo": trans.tipo.lower(),
         "categoria": trans.categoria,
-        "descripcion": trans.descripcion,
+        "descripcion": f"{trans.descripcion or ''}{original_monto_str}".strip(),
         "fecha": fecha_str,
         "fecha_registro": obtener_fecha_hora_lima().isoformat()
     }
@@ -286,10 +329,83 @@ async def crear_transaccion(trans: Transaction, usuario=Depends(obtener_usuario_
             "categoria": doc_data["categoria"],
             "descripcion": doc_data["descripcion"],
             "fecha": doc_data["fecha"],
-            "fecha_registro": doc_data["fecha_registro"]
+            "fecha_registro": doc_data["fecha_registro"],
+            "moneda": "PEN"
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error al guardar: {e}")
+
+# 2b. Endpoint POST: Escanear y registrar recibo por IA (multimodal Gemini 3.1 Flash Lite)
+@app.post("/transacciones/escanear-recibo", status_code=201, tags=["Transacciones"])
+async def escanear_recibo(file: UploadFile = File(...), usuario=Depends(obtener_usuario_actual)):
+    if not gemini_client:
+        raise HTTPException(status_code=500, detail="Motor de IA (Gemini) no configurado en el servidor.")
+    
+    uid = usuario["uid"]
+    
+    try:
+        content = await file.read()
+        # Enviar bytes directamente a Gemini
+        image_part = types.Part.from_bytes(data=content, mime_type=file.content_type or "image/jpeg")
+        
+        # Le pedimos a Gemini 3.1 Flash Lite que extraiga la información estructurada en formato JSON
+        prompt = f"""Analiza esta imagen de boleta, ticket o recibo de compra.
+        Extrae la información estructurada correspondiente a:
+        - monto (float, debe ser el total del recibo)
+        - tipo (debe ser estrictamente 'egreso')
+        - categoria (estrictamente una de: 'Comida', 'Transporte', 'Sueldo', 'Hogar', 'Entretenimiento', 'Otros')
+        - descripcion (comercio o detalle corto)
+        - fecha (formato AAAA-MM-DD, si no se ve usa la fecha de hoy: {obtener_fecha_hora_lima().strftime('%Y-%m-%d')})
+        """
+        
+        class ExtractedTransaction(BaseModel):
+            monto: float
+            tipo: str
+            categoria: str
+            descripcion: str
+            fecha: str
+            
+        response = await asyncio.to_thread(
+            gemini_client.models.generate_content,
+            model='gemini-3.1-flash-lite',
+            contents=[image_part, prompt],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=ExtractedTransaction,
+                temperature=0.1
+            )
+        )
+        
+        extracted_data = json.loads(response.text)
+        
+        # Registrar la transacción en base de datos
+        doc_data = {
+            "monto": float(extracted_data["monto"]),
+            "tipo": "egreso",
+            "categoria": extracted_data["categoria"],
+            "descripcion": extracted_data["descripcion"],
+            "fecha": extracted_data["fecha"],
+            "fecha_registro": obtener_fecha_hora_lima().isoformat()
+        }
+        
+        ref = db.collection("usuarios").document(uid).collection("transacciones").document()
+        await ref.set(doc_data)
+        
+        # Actualizar acumulado
+        await actualizar_resumen_consolidado(uid, doc_data["monto"], doc_data["tipo"], doc_data["categoria"], "adicionar")
+        
+        return {
+            "id": ref.id,
+            "monto": doc_data["monto"],
+            "tipo": doc_data["tipo"],
+            "categoria": doc_data["categoria"],
+            "descripcion": doc_data["descripcion"],
+            "fecha": doc_data["fecha"],
+            "fecha_registro": doc_data["fecha_registro"]
+        }
+    except Exception as e:
+        logger.error(f"Error al escanear recibo en la web: {e}")
+        raise HTTPException(status_code=500, detail=f"Error al analizar el recibo con IA: {e}")
 
 # 3. Endpoint GET: Listar Transacciones (Aislada por UID de usuario)
 @app.get("/transacciones", response_model=List[TransactionResponse], tags=["Transacciones"])
@@ -315,6 +431,59 @@ async def listar_transacciones(limit: int = 100, usuario=Depends(obtener_usuario
         return resultados
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error al listar: {e}")
+
+# 3b. Endpoint GET: Búsqueda avanzada multivariable (súper resiliente en memoria)
+@app.get("/transacciones/buscar", response_model=List[TransactionResponse], tags=["Transacciones"])
+async def buscar_transacciones_api(
+    fecha_inicio: Optional[str] = None,
+    fecha_fin: Optional[str] = None,
+    categoria: Optional[str] = None,
+    monto_minimo: Optional[float] = None,
+    monto_maximo: Optional[float] = None,
+    tipo: Optional[str] = None,
+    limit: int = 100,
+    usuario=Depends(obtener_usuario_actual)
+):
+    if not db:
+        raise HTTPException(status_code=500, detail="Base de datos Firestore no inicializada.")
+        
+    uid = usuario["uid"]
+    try:
+        # Optimización: Proyección de campos en memoria, cargando solo los campos requeridos
+        docs = db.collection("usuarios").document(uid).collection("transacciones").select(["monto", "tipo", "categoria", "descripcion", "fecha", "fecha_registro"]).stream()
+        resultados = []
+        async for doc in docs:
+            data = doc.to_dict()
+            
+            # Filtros en memoria
+            if tipo and data.get("tipo", "").lower() != tipo.lower():
+                continue
+            if categoria and data.get("categoria", "").lower() != categoria.lower():
+                continue
+            if monto_minimo and float(data.get("monto", 0.0)) < float(monto_minimo):
+                continue
+            if monto_maximo and float(data.get("monto", 0.0)) > float(monto_maximo):
+                continue
+            if fecha_inicio and data.get("fecha", "") < fecha_inicio:
+                continue
+            if fecha_fin and data.get("fecha", "") > fecha_fin:
+                continue
+                
+            resultados.append({
+                "id": doc.id,
+                "monto": data.get("monto"),
+                "tipo": data.get("tipo"),
+                "categoria": data.get("categoria"),
+                "descripcion": data.get("descripcion", ""),
+                "fecha": data.get("fecha"),
+                "fecha_registro": data.get("fecha_registro", "")
+            })
+            
+        resultados.sort(key=lambda x: x["fecha"], reverse=True)
+        return resultados[:limit]
+    except Exception as e:
+        logger.error(f"Error al buscar transacciones: {e}")
+        raise HTTPException(status_code=500, detail=f"Error al buscar transacciones: {e}")
 
 # 4. Endpoint DELETE: Eliminar una Transacción Privada
 @app.delete("/transacciones/{id}", status_code=200, tags=["Transacciones"])
@@ -537,6 +706,27 @@ async def descargar_audio_telegram(file_id: str) -> Optional[tuple[bytes, str]]:
         logger.error(f"Error al descargar audio de Telegram: {e}")
         return None
 
+async def descargar_foto_telegram(file_id: str) -> Optional[bytes]:
+    try:
+        res = await http_client.get(f"{settings.telegram_api_url}/getFile", params={"file_id": file_id})
+        if res.status_code != 200:
+            return None
+        file_data = res.json()
+        if not file_data.get("ok"):
+            return None
+        file_path = file_data["result"]["file_path"]
+        
+        # Descargar archivo binario
+        foto_url = f"https://api.telegram.org/file/bot{settings.telegram_bot_token}/{file_path}"
+        foto_res = await http_client.get(foto_url)
+        if foto_res.status_code != 200:
+            return None
+            
+        return foto_res.content
+    except Exception as e:
+        logger.error(f"Error al descargar foto de Telegram: {e}")
+        return None
+
 async def actualizar_ultimo_mensaje_voz_historial(uid: str, texto_transcrito: str):
     if not db:
         return
@@ -592,7 +782,7 @@ async def enviar_mensaje_telegram(chat_id: int, texto: str):
     except Exception as e:
         logger.error(f"Error al enviar mensaje a Telegram: {e}")
 
-async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str, nombre_usuario: str, audio_bytes: bytes = None, mime_type: str = None) -> str:
+async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str, nombre_usuario: str, audio_bytes: bytes = None, mime_type: str = None, foto_bytes: bytes = None) -> str:
     import time
     t0 = time.time()
     # 1. Definición de herramientas dinámicas (Tools) contextualizadas al UID
@@ -738,7 +928,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
             
             if not lines:
                 return f"VACIO|No hay transacciones en la categoría '{categoria}'."
-            return f"DATOS|{categoria}|{len(lines)}|S/. {total:.2f}|" + "\n".join(lines)
+            return f"DATOS|{categoria}|{len(lines)}|S/. {total:.2f}|\n" + "\n".join(lines)
         except Exception as e:
             return f"ERROR|Error al buscar por categoría: {e}"
 
@@ -765,6 +955,65 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
             return "RESUMEN|" + ";".join(lines)
         except Exception as e:
             return f"ERROR|Error al generar resumen: {e}"
+
+    async def ejecutar_consulta_financiera(
+        fecha_inicio: Optional[str] = None,
+        fecha_fin: Optional[str] = None,
+        categoria: Optional[str] = None,
+        monto_minimo: Optional[float] = None,
+        monto_maximo: Optional[float] = None,
+        tipo: Optional[str] = None,
+        limite: int = 10
+    ) -> str:
+        """Busca y filtra transacciones del usuario de manera avanzada y flexible.
+        
+        Args:
+            fecha_inicio: Fecha de inicio en formato AAAA-MM-DD (opcional).
+            fecha_fin: Fecha de fin en formato AAAA-MM-DD (opcional).
+            categoria: Categoría exacta (opcional): 'Comida', 'Transporte', 'Sueldo', 'Hogar', 'Entretenimiento', 'Otros'.
+            monto_minimo: Monto mínimo de la transacción (opcional).
+            monto_maximo: Monto máximo de la transacción (opcional).
+            tipo: Filtrar por 'ingreso' o 'egreso' (opcional).
+            limite: Límite de resultados (por defecto 10).
+        """
+        try:
+            docs = db.collection("usuarios").document(uid).collection("transacciones").select(["monto", "tipo", "categoria", "descripcion", "fecha", "fecha_registro"]).stream()
+            resultados = []
+            async for doc in docs:
+                data = doc.to_dict()
+                
+                # Filtros en memoria
+                if tipo and data.get("tipo", "").lower() != tipo.lower():
+                    continue
+                if categoria and data.get("categoria", "").lower() != categoria.lower():
+                    continue
+                if monto_minimo and float(data.get("monto", 0.0)) < float(monto_minimo):
+                    continue
+                if monto_maximo and float(data.get("monto", 0.0)) > float(monto_maximo):
+                    continue
+                if fecha_inicio and data.get("fecha", "") < fecha_inicio:
+                    continue
+                if fecha_fin and data.get("fecha", "") > fecha_fin:
+                    continue
+                    
+                resultados.append(data)
+                
+            resultados.sort(key=lambda x: x.get("fecha", ""), reverse=True)
+            subset = resultados[:limite]
+            
+            if not subset:
+                return "VACIO|No se encontraron transacciones con los criterios especificados."
+                
+            lines = []
+            total_monto = 0.0
+            for r in subset:
+                m = float(r.get("monto", 0.0))
+                total_monto += m
+                lines.append(f"- [{r.get('fecha')}] {r.get('tipo','').upper()} S/. {m:.2f} en '{r.get('categoria')}' - {r.get('descripcion') or 'Sin descripción'}")
+                
+            return f"DATOS|{len(resultados)}|S/. {total_monto:.2f}|" + "\n".join(lines)
+        except Exception as e:
+            return f"ERROR|Error al ejecutar consulta: {e}"
 
     # 2. Configurar la llamada HTTP a Gemini con soporte de Tools
     # Usar Gemini 1.5 Flash para soporte multimodal premium de audio
@@ -813,9 +1062,12 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     4. Si el usuario pregunta por su transacción MÁS ALTA, MÁS BAJA, el mayor gasto, el mayor ingreso, el gasto más pequeño, etc., llama a 'buscar_transaccion_extrema' con el tipo_filtro y orden adecuados. NO uses listar_movimientos_recientes para esto.
     5. Si el usuario pregunta por transacciones de una categoría específica (ej: 'cuánto gasté en comida', 'mis gastos de transporte'), llama a 'buscar_transacciones_por_categoria'.
     6. Si el usuario pide un desglose, resumen por categorías, o quiere saber en qué gasta más, llama a 'obtener_resumen_por_categorias'.
-    7. Responde con un tono motivador, profesional and cercano, resumiendo el resultado de la acción que tomaste de forma amigable.
+    7. Responde con un tono motivador, profesional y cercano, resumiendo el resultado de la acción que tomaste de forma amigable.
     8. MEMORIA CONVERSACIONAL: Tienes acceso a los últimos mensajes de la conversación actual. Si el usuario te envía un dato faltante (como el monto o la categoría) en respuesta a una pregunta tuya o en un mensaje separado, debes unir ese dato con el contexto de los mensajes anteriores en la historia para deducir los parámetros y completar la transacción llamando a 'registrar_transaccion'. No le pidas datos al usuario si ya fueron provistos en mensajes anteriores.
     9. IMPORTANTE: Elige la herramienta MÁS ESPECÍFICA para cada consulta. No uses herramientas genéricas cuando existe una específica.
+    10. Si el usuario te pide buscar transacciones con múltiples condiciones complejas (ej. por rango de fechas, montos, tipos y categorías a la vez), o preguntas multivariables como "¿cuánto gasté en comida el mes pasado de más de 30 soles?", debes llamar a 'ejecutar_consulta_financiera'.
+    11. Si el usuario pregunta por el tipo de cambio, o quiere saber a cuánto cotiza el dólar o el euro en soles, debes llamar a 'consultar_tipo_cambio'.
+    12. Si el usuario quiere registrar una transacción en una moneda extranjera (como dólares o euros, ej: "gaste 50 usd en comida"), debes consultar primero el tipo de cambio usando 'consultar_tipo_cambio' (o usar la tasa obtenida si ya la tienes) para calcular el monto equivalente en Soles (PEN), y luego llamar a 'registrar_transaccion' con el monto ya convertido a Soles (PEN), y documentar la equivalencia en la descripción (ej: "Suscripción [Equiv. a USD 50.00 con T.C. 3.75]"). ¡Todas las transacciones en la base de datos deben quedar registradas estrictamente en Soles (PEN)!
     """
 
     # Definición de herramientas en formato OpenAPI para la API REST de Gemini
@@ -878,6 +1130,34 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                 {
                     "name": "obtener_resumen_por_categorias",
                     "description": "Genera un desglose de gastos e ingresos agrupados por categoría. Ideal para preguntas como 'en qué gasto más', 'dame un resumen por categorías', 'desglose de mis finanzas'."
+                },
+                {
+                    "name": "ejecutar_consulta_financiera",
+                    "description": "Busca y filtra transacciones del usuario de manera avanzada y flexible por rango de fechas, montos mínimos/máximos, tipo de transacción y categoría.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "fecha_inicio": {"type": "STRING", "description": "Fecha de inicio en formato AAAA-MM-DD (opcional)."},
+                            "fecha_fin": {"type": "STRING", "description": "Fecha de fin en formato AAAA-MM-DD (opcional)."},
+                            "categoria": {"type": "STRING", "description": "Categoría exacta (opcional): 'Comida', 'Transporte', 'Sueldo', 'Hogar', 'Entretenimiento', 'Otros'."},
+                            "monto_minimo": {"type": "NUMBER", "description": "Monto mínimo de la transacción (opcional)."},
+                            "monto_maximo": {"type": "NUMBER", "description": "Monto máximo de la transacción (opcional)."},
+                            "tipo": {"type": "STRING", "description": "Tipo de transacción: 'ingreso' o 'egreso' (opcional)."},
+                            "limite": {"type": "INTEGER", "description": "Límite máximo de resultados (opcional, por defecto 10)."}
+                        }
+                    }
+                },
+                {
+                    "name": "consultar_tipo_cambio",
+                    "description": "Consulta el tipo de cambio oficial en tiempo real entre una moneda extranjera (ej. USD, EUR) y Soles (PEN).",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "moneda_origen": {"type": "STRING", "description": "Código de la moneda extranjera en 3 letras (ej. USD, EUR)."},
+                            "moneda_destino": {"type": "STRING", "description": "Código de la moneda de destino en 3 letras. Por defecto PEN."}
+                        },
+                        "required": ["moneda_origen"]
+                    }
                 }
             ]
         }
@@ -887,8 +1167,32 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     historial = await obtener_historial_conversacion(uid, limite=10)
     logger.info(f"[PROFILING] Cargar historial de Firestore tomo: {time.time() - t_hist_start:.4f}s")
     
+    # Si hay una foto, inyectamos la imagen directamente en Gemini 3.1 Flash Lite
+    if foto_bytes:
+        foto_part = types.Part.from_bytes(data=foto_bytes, mime_type="image/jpeg")
+        instruction_part = types.Part.from_text(text=(
+            "Analiza esta foto de boleta, ticket o recibo de compra. "
+            "Deduce el comercio, la fecha (si no la ves usa hoy), el monto total pagado, y la categoría adecuada (Comida, Transporte, Sueldo, Hogar, Entretenimiento, Otros). "
+            "Luego, registra esta transacción llamando de inmediato a la herramienta 'registrar_transaccion' con los valores correspondientes. "
+            "En tu respuesta en texto para el usuario, comienza SIEMPRE con una línea que empiece con '📝 Escaneé el recibo: ...' detallando de forma amigable y motivadora lo que lograste detectar."
+        ))
+        
+        # Si ya existe un historial, buscamos la última interacción del usuario y le agregamos la foto
+        inyectado = False
+        if historial:
+            for i in range(len(historial) - 1, -1, -1):
+                if historial[i]["role"] == "user":
+                    historial[i]["parts"] = [foto_part, instruction_part]
+                    inyectado = True
+                    break
+        
+        if not inyectado:
+            historial.append({
+                "role": "user",
+                "parts": [foto_part, instruction_part]
+            })
     # Si hay audio, necesitamos inyectar los bytes de audio en la última interacción del usuario usando tipos del SDK
-    if audio_bytes and mime_type:
+    elif audio_bytes and mime_type:
         audio_part = types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
         instruction_part = types.Part.from_text(text="Escucha este audio y realiza la acción financiera adecuada. En tu respuesta en texto para el usuario, comienza SIEMPRE escribiendo la transcripción exacta de lo que escuchaste en una línea dedicada que empiece con '📝 Entendí: \"...\"' seguida de un salto de línea, y luego tu respuesta amigable.")
         
@@ -961,6 +1265,16 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                     result = await buscar_transacciones_por_categoria(**args)
                 elif name == "obtener_resumen_por_categorias":
                     result = await obtener_resumen_por_categorias()
+                elif name == "ejecutar_consulta_financiera":
+                    result = await ejecutar_consulta_financiera(**args)
+                elif name == "consultar_tipo_cambio":
+                    moneda_origen = args.get("moneda_origen")
+                    moneda_destino = args.get("moneda_destino", "PEN")
+                    try:
+                        tasa = await consultar_tipo_cambio(moneda_origen, moneda_destino)
+                        result = f"TASA|{moneda_origen.upper()}|{moneda_destino.upper()}|{tasa:.4f}"
+                    except Exception as e:
+                        result = f"ERROR|No se pudo consultar la tasa: {e}"
                 logger.info(f"[PROFILING] Ejecucion de herramienta {name} tomo: {time.time() - t_tool_start:.4f}s")
                 
                 if result:
@@ -1072,6 +1386,34 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                             friendly_msg = f"📭 {result.split('|', 1)[1]}"
                         else:
                             friendly_msg = f"❌ {result.split('|', 1)[1] if '|' in result else result}"
+                            
+                    elif name == "ejecutar_consulta_financiera":
+                        if result.startswith("DATOS|"):
+                            partes = result.split("|", 3)
+                            total_count = partes[1]
+                            total_sum = partes[2]
+                            c_lines = partes[3]
+                            friendly_msg = f"🔍 *Resultado de tu Búsqueda Avanzada* 🔍\n\n" \
+                                           f"📊 *Encontrados:* {total_count} movimientos\n" \
+                                           f"💰 *Suma Total:* {total_sum}\n\n" \
+                                           f"{c_lines}\n\n" \
+                                           f"🤖 _Filtra y visualiza tu historial en: https://finanzaslima.online_"
+                        elif result.startswith("VACIO|"):
+                            friendly_msg = f"📭 {result.split('|', 1)[1]}"
+                        else:
+                            friendly_msg = f"❌ {result.split('|', 1)[1] if '|' in result else result}"
+                            
+                    elif name == "consultar_tipo_cambio":
+                        if result.startswith("TASA|"):
+                            partes = result.split("|")
+                            moneda_origen = partes[1]
+                            moneda_destino = partes[2]
+                            tasa = partes[3]
+                            friendly_msg = f"💱 *Tipo de Cambio en Tiempo Real* 💱\n\n" \
+                                           f"1 {moneda_origen} = {tasa} {moneda_destino}\n\n" \
+                                           f"🤖 _¡Tus transacciones en moneda extranjera se convierten a Soles automáticamente!_"
+                        else:
+                            friendly_msg = f"❌ {result.split('|', 1)[1] if '|' in result else result}"
                     
                     if not friendly_msg:
                         friendly_msg = f"Acción realizada: {result}"
@@ -1112,7 +1454,7 @@ async def procesar_webhook_en_segundo_plano(chat_id: int, msg: dict):
         texto_clean = ""
         if "text" in msg:
             texto_clean = msg["text"].strip()
-        elif "voice" in msg:
+        elif "voice" in msg or "photo" in msg:
             await enviar_mensaje_telegram(chat_id, "🤖 Hola, veo que aún no has vinculado tu cuenta de Telegram con la aplicación web.\n\nEnvía el comando `/vincular` para recibir las instrucciones de 1 minuto.")
             return
             
@@ -1141,15 +1483,29 @@ async def procesar_webhook_en_segundo_plano(chat_id: int, msg: dict):
         await enviar_mensaje_telegram(chat_id, "🤖 Hola, veo que aún no has vinculado tu cuenta de Telegram con la aplicación web.\n\nEnvía el comando `/vincular` para recibir las instrucciones de 1 minuto.")
         return
 
-    # Si ya está vinculado, procesamos el mensaje normal (texto o voz)
+    # Si ya está vinculado, procesamos el mensaje normal (texto, voz o foto)
     audio_bytes = None
     mime_type = None
+    foto_bytes = None
     texto_usuario = ""
 
     uid = user_info["uid"]
     nombre_usuario = user_info["name"]
 
-    if "voice" in msg:
+    if "photo" in msg:
+        # Obtener la foto de mayor resolución (último elemento)
+        file_id = msg["photo"][-1]["file_id"]
+        await enviar_mensaje_telegram(chat_id, "📸 _Analizando imagen del recibo..._")
+        await enviar_accion_chat_telegram(chat_id, "typing")
+        
+        foto_bytes = await descargar_foto_telegram(file_id)
+        if not foto_bytes:
+            await enviar_mensaje_telegram(chat_id, "⚠️ No logré descargar la foto del recibo. Por favor intenta de nuevo.")
+            return
+            
+        await guardar_mensaje_historial(uid, "user", "[Recibo de compra]")
+        texto_usuario = ""
+    elif "voice" in msg:
         file_id = msg["voice"]["file_id"]
         # Informar que estamos procesando el audio
         await enviar_mensaje_telegram(chat_id, "🎙️ _Escuchando nota de voz..._")
@@ -1172,14 +1528,14 @@ async def procesar_webhook_en_segundo_plano(chat_id: int, msg: dict):
         await guardar_mensaje_historial(uid, "user", texto_usuario)
     else:
         # Mensajes de tipo sticker, foto, etc.
-        await enviar_mensaje_telegram(chat_id, "🤖 Por el momento solo puedo entender tus mensajes de texto y notas de voz para llevar tu control de finanzas.")
+        await enviar_mensaje_telegram(chat_id, "🤖 Por el momento solo puedo entender tus mensajes de texto, fotos de recibos y notas de voz.")
         return
 
     # Enviar acción "escribiendo..." de nuevo antes del procesamiento pesado
     await enviar_accion_chat_telegram(chat_id, "typing")
         
-    # Procesar con el Agente Inteligente de Gemini con herramientas de Firestore (soporta audio y texto)
-    respuesta_agente = await procesar_agente_inteligente(chat_id, texto_usuario, uid, nombre_usuario, audio_bytes, mime_type)
+    # Procesar con el Agente Inteligente de Gemini (soporta audio, texto y fotos)
+    respuesta_agente = await procesar_agente_inteligente(chat_id, texto_usuario, uid, nombre_usuario, audio_bytes, mime_type, foto_bytes)
     
     # Si fue audio, intentamos extraer la transcripción y actualizar el historial en Firestore
     if audio_bytes and mime_type:

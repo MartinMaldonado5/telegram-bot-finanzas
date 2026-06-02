@@ -682,9 +682,22 @@
             <div class="section-card">
                 <h2><span><i class="fa-solid fa-money-bill-transfer"></i> Nueva Transacción</span></h2>
                 <form id="finance-form">
-                    <div class="form-group">
-                        <label for="monto">Monto (S/.)</label>
-                        <input type="number" step="0.01" min="0.01" class="form-control" id="monto" placeholder="Ej: 45.50" required>
+                    <div style="display: grid; grid-template-columns: 1fr 110px; gap: 0.75rem; margin-bottom: 1.25rem;">
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label for="monto">Monto</label>
+                            <input type="number" step="0.01" min="0.01" class="form-control" id="monto" placeholder="Ej: 45.50" required>
+                        </div>
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label for="moneda">Moneda</label>
+                            <select class="form-control" id="moneda" required>
+                                <option value="PEN">S/. PEN</option>
+                                <option value="USD">$ USD</option>
+                                <option value="EUR">€ EUR</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div id="conversion-preview" style="display: none; font-size: 0.8rem; color: var(--success); margin-top: -0.75rem; margin-bottom: 1.25rem; font-weight: 500; align-items: center; gap: 0.4rem;">
+                        <i class="fa-solid fa-calculator"></i> <span id="conversion-text">Equivale a S/. 0.00 (T.C. estimado 3.75)</span>
                     </div>
 
                     <div class="form-group">
@@ -757,9 +770,97 @@
                 </div>
             </div>
 
+            <!-- Escáner de Recibos con IA -->
+            <div class="section-card" style="margin-top: 0;">
+                <h2><span><i class="fa-solid fa-camera"></i> Escáner de Recibos con IA 📸</span></h2>
+                <p style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.4; margin-bottom: 1.25rem;">
+                    Sube una foto de tu boleta, ticket o recibo físico. Nuestro cerebro **Gemini 3.1 Flash Lite** extraerá el comercio, fecha, total y registrará el gasto en 1 segundo.
+                </p>
+                <div id="drop-zone" style="border: 2px dashed rgba(139, 92, 246, 0.3); border-radius: 18px; padding: 2rem 1.5rem; text-align: center; cursor: pointer; background: rgba(139, 92, 246, 0.02); transition: all 0.3s ease; position: relative;">
+                    <input type="file" id="receipt-file" accept="image/*" style="display: none;">
+                    <div id="drop-zone-content">
+                        <i class="fa-solid fa-cloud-arrow-up" style="font-size: 2.2rem; color: var(--primary); margin-bottom: 0.75rem; text-shadow: 0 0 10px var(--primary-glow);"></i>
+                        <strong style="display: block; font-size: 0.9rem; margin-bottom: 0.25rem;">Arrastra tu recibo aquí</strong>
+                        <span style="font-size: 0.75rem; color: var(--text-muted);">o haz clic para explorar tus archivos</span>
+                    </div>
+                    <div id="drop-zone-loading" style="display: none;">
+                        <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 2.2rem; color: var(--primary); margin-bottom: 0.75rem;"></i>
+                        <strong style="display: block; font-size: 0.9rem; margin-bottom: 0.25rem;">Analizando con Gemini...</strong>
+                        <span style="font-size: 0.75rem; color: var(--text-muted);">Leyendo comercio, montos y categoría...</span>
+                    </div>
+                </div>
+            </div>
+
             <!-- Historial -->
             <div class="section-card">
                 <h2><span><i class="fa-solid fa-list-ul"></i> Historial Reciente</span></h2>
+                
+                <!-- Acordeón de Búsqueda Avanzada -->
+                <div style="margin-bottom: 1.25rem; border: 1px solid var(--card-border); border-radius: 16px; background: rgba(0, 0, 0, 0.2); overflow: hidden;">
+                    <button type="button" id="btn-toggle-search" style="width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.25rem; background: transparent; border: none; color: var(--text-main); font-weight: 600; font-size: 0.9rem; cursor: pointer; transition: background 0.2s ease;">
+                        <span><i class="fa-solid fa-magnifying-glass" style="color: var(--primary); margin-right: 0.5rem;"></i> Búsqueda Avanzada / Filtros RAG</span>
+                        <i class="fa-solid fa-chevron-down" id="search-chevron" style="transition: transform 0.3s ease; font-size: 0.8rem; color: var(--text-muted);"></i>
+                    </button>
+                    
+                    <div id="search-filters-container" style="display: none; padding: 1.25rem; border-top: 1px solid var(--card-border); animation: slideUp 0.3s ease;">
+                        <form id="rag-search-form" style="display: grid; grid-template-columns: 1fr; gap: 1rem;">
+                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem;">
+                                <div class="form-group" style="margin-bottom: 0;">
+                                    <label for="search-fecha-inicio">Desde</label>
+                                    <input type="date" class="form-control" id="search-fecha-inicio">
+                                </div>
+                                <div class="form-group" style="margin-bottom: 0;">
+                                    <label for="search-fecha-fin">Hasta</label>
+                                    <input type="date" class="form-control" id="search-fecha-fin">
+                                </div>
+                            </div>
+                            
+                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem;">
+                                <div class="form-group" style="margin-bottom: 0;">
+                                    <label for="search-monto-min">Monto Mínimo</label>
+                                    <input type="number" step="0.01" min="0" class="form-control" id="search-monto-min" placeholder="Min">
+                                </div>
+                                <div class="form-group" style="margin-bottom: 0;">
+                                    <label for="search-monto-max">Monto Máximo</label>
+                                    <input type="number" step="0.01" min="0" class="form-control" id="search-monto-max" placeholder="Max">
+                                </div>
+                            </div>
+                            
+                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem;">
+                                <div class="form-group" style="margin-bottom: 0;">
+                                    <label for="search-categoria">Categoría</label>
+                                    <select class="form-control" id="search-categoria">
+                                        <option value="">Todas</option>
+                                        <option value="Comida">Comida 🍔</option>
+                                        <option value="Transporte">Transporte 🚗</option>
+                                        <option value="Sueldo">Sueldo / Ingreso 💰</option>
+                                        <option value="Hogar">Servicios / Hogar 🏠</option>
+                                        <option value="Entretenimiento">Diversión 🍿</option>
+                                        <option value="Otros">Otros ⚙️</option>
+                                    </select>
+                                </div>
+                                <div class="form-group" style="margin-bottom: 0;">
+                                    <label for="search-tipo">Tipo</label>
+                                    <select class="form-control" id="search-tipo">
+                                        <option value="">Todos</option>
+                                        <option value="egreso">Egreso (-)</option>
+                                        <option value="ingreso">Ingreso (+)</option>
+                                    </select>
+                                </div>
+                            </div>
+                            
+                            <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem;">
+                                <button type="submit" id="btn-search-submit" class="btn" style="flex: 2; margin-top: 0; padding: 0.75rem; font-size: 0.9rem;">
+                                    <i class="fa-solid fa-filter"></i> Filtrar
+                                </button>
+                                <button type="button" id="btn-search-clear" class="btn" style="flex: 1; margin-top: 0; padding: 0.75rem; font-size: 0.9rem; background: rgba(255,255,255,0.05); border: 1px solid var(--card-border); color: var(--text-main); box-shadow: none;">
+                                    Limpiar
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+
                 <div class="transactions-list" id="transactions-container">
                     <div class="skeleton-item"></div>
                     <div class="skeleton-item" style="margin-top: 0.5rem;"></div>
@@ -936,6 +1037,7 @@
 
         // Filtrar y renderizar toda la pantalla basándose en el mes seleccionado
         function procesarYMostrarDatos() {
+            if (isSearchActive) return;
             const filterValue = document.getElementById("month-filter").value;
             const container = document.getElementById("transactions-container");
             
@@ -1272,6 +1374,7 @@
             submitBtn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Registrando...`;
 
             const monto = parseFloat(document.getElementById("monto").value);
+            const moneda = document.getElementById("moneda").value;
             const tipo = document.getElementById("tipo").value;
             const categoria = document.getElementById("categoria").value;
             const descripcion = document.getElementById("descripcion").value;
@@ -1284,7 +1387,7 @@
                         "Content-Type": "application/json",
                         "Authorization": "Bearer " + window.userToken
                     },
-                    body: JSON.stringify({ monto, tipo, categoria, descripcion, fecha })
+                    body: JSON.stringify({ monto, moneda, tipo, categoria, descripcion, fecha })
                 });
 
                 submitBtn.disabled = false;
@@ -1292,7 +1395,10 @@
 
                 if (response.ok) {
                     document.getElementById("monto").value = "";
+                    document.getElementById("moneda").value = "PEN";
                     document.getElementById("descripcion").value = "";
+                    const previewEl = document.getElementById("conversion-preview");
+                    if (previewEl) previewEl.style.display = "none";
                     showToast("Transacción registrada", "success");
                 } else {
                     showToast("Error en la API al guardar.", "error");
@@ -1378,6 +1484,236 @@
                         <span>${mensaje}</span>
                     </div>
                 `;
+            }
+        }
+
+        // Lógica de vista previa de conversión dinámica de moneda
+        const montoInput = document.getElementById("monto");
+        const monedaSelect = document.getElementById("moneda");
+        const convPreview = document.getElementById("conversion-preview");
+        const convText = document.getElementById("conversion-text");
+
+        function actualizarConversionPreview() {
+            const monto = parseFloat(montoInput.value);
+            const moneda = monedaSelect.value;
+            
+            if (isNaN(monto) || monto <= 0 || moneda === "PEN") {
+                convPreview.style.display = "none";
+                return;
+            }
+            
+            let tasa = 1.0;
+            if (moneda === "USD") {
+                tasa = 3.75;
+            } else if (moneda === "EUR") {
+                tasa = 4.05;
+            }
+            
+            const totalConvertido = monto * tasa;
+            convText.innerText = `Equivale a S/. ${totalConvertido.toFixed(2)} (T.C. estimado ${tasa.toFixed(2)})`;
+            convPreview.style.display = "flex";
+        }
+
+        montoInput.addEventListener("input", actualizarConversionPreview);
+        monedaSelect.addEventListener("change", actualizarConversionPreview);
+
+        // Lógica de Escáner de Recibos con IA
+        const dropZone = document.getElementById("drop-zone");
+        const receiptFile = document.getElementById("receipt-file");
+        const dropZoneContent = document.getElementById("drop-zone-content");
+        const dropZoneLoading = document.getElementById("drop-zone-loading");
+
+        if (dropZone) {
+            dropZone.addEventListener("click", () => receiptFile.click());
+
+            dropZone.addEventListener("dragover", (e) => {
+                e.preventDefault();
+                dropZone.style.borderColor = "var(--primary)";
+                dropZone.style.background = "rgba(139, 92, 246, 0.08)";
+            });
+
+            dropZone.addEventListener("dragleave", () => {
+                dropZone.style.borderColor = "rgba(139, 92, 246, 0.3)";
+                dropZone.style.background = "rgba(139, 92, 246, 0.02)";
+            });
+
+            dropZone.addEventListener("drop", (e) => {
+                e.preventDefault();
+                dropZone.style.borderColor = "rgba(139, 92, 246, 0.3)";
+                dropZone.style.background = "rgba(139, 92, 246, 0.02)";
+                
+                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    receiptFile.files = e.dataTransfer.files;
+                    procesarArchivoRecibo(e.dataTransfer.files[0]);
+                }
+            });
+
+            receiptFile.addEventListener("change", (e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                    procesarArchivoRecibo(e.target.files[0]);
+                }
+            });
+        }
+
+        async function procesarArchivoRecibo(file) {
+            if (!window.userToken) return;
+            
+            // Mostrar spinner de carga
+            dropZoneContent.style.display = "none";
+            dropZoneLoading.style.display = "block";
+            
+            const formData = new FormData();
+            formData.append("file", file);
+            
+            try {
+                const response = await fetch("/transacciones/escanear-recibo", {
+                    method: "POST",
+                    headers: {
+                        "Authorization": "Bearer " + window.userToken
+                    },
+                    body: formData
+                });
+                
+                if (response.ok) {
+                    const data = await response.json();
+                    showToast(`✨ Boleta de ${data.categoria} registrada con éxito! Monto: S/. ${data.monto.toFixed(2)}`, "success");
+                } else {
+                    const errData = await response.json();
+                    showToast(`❌ Error al analizar boleta: ${errData.detail || "Error en el servidor"}`, "error");
+                }
+            } catch (err) {
+                showToast("Fallo de conexión al subir el recibo.", "error");
+            } finally {
+                // Resetear estado visual
+                dropZoneContent.style.display = "block";
+                dropZoneLoading.style.display = "none";
+                receiptFile.value = "";
+            }
+        }
+
+        // Lógica de Búsqueda Avanzada y RAG en la interfaz web
+        const btnToggleSearch = document.getElementById("btn-toggle-search");
+        const searchFiltersContainer = document.getElementById("search-filters-container");
+        const searchChevron = document.getElementById("search-chevron");
+        const ragSearchForm = document.getElementById("rag-search-form");
+        const btnSearchClear = document.getElementById("btn-search-clear");
+        
+        let isSearchActive = false;
+
+        if (btnToggleSearch) {
+            btnToggleSearch.addEventListener("click", () => {
+                const isVisible = searchFiltersContainer.style.display === "block";
+                if (isVisible) {
+                    searchFiltersContainer.style.display = "none";
+                    searchChevron.style.transform = "rotate(0deg)";
+                } else {
+                    searchFiltersContainer.style.display = "block";
+                    searchChevron.style.transform = "rotate(180deg)";
+                }
+            });
+        }
+
+        if (ragSearchForm) {
+            ragSearchForm.addEventListener("submit", async (e) => {
+                e.preventDefault();
+                if (!window.userToken) return;
+                
+                const btnSubmit = document.getElementById("btn-search-submit");
+                btnSubmit.disabled = true;
+                btnSubmit.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Buscando...`;
+                
+                const fechaInicio = document.getElementById("search-fecha-inicio").value;
+                const fechaFin = document.getElementById("search-fecha-fin").value;
+                const montoMinimo = document.getElementById("search-monto-min").value;
+                const montoMaximo = document.getElementById("search-monto-max").value;
+                const categoria = document.getElementById("search-categoria").value;
+                const tipo = document.getElementById("search-tipo").value;
+                
+                // Construir URL con query params
+                const params = new URLSearchParams();
+                if (fechaInicio) params.append("fecha_inicio", fechaInicio);
+                if (fechaFin) params.append("fecha_fin", fechaFin);
+                if (montoMinimo) params.append("monto_minimo", montoMinimo);
+                if (montoMaximo) params.append("monto_maximo", montoMaximo);
+                if (categoria) params.append("categoria", categoria);
+                if (tipo) params.append("tipo", tipo);
+                
+                try {
+                    const response = await fetch(`/transacciones/buscar?${params.toString()}`, {
+                        headers: { "Authorization": "Bearer " + window.userToken }
+                    });
+                    
+                    btnSubmit.disabled = false;
+                    btnSubmit.innerHTML = `<i class="fa-solid fa-filter"></i> Filtrar`;
+                    
+                    if (response.ok) {
+                        const data = await response.json();
+                        isSearchActive = true;
+                        
+                        // Renderizar la lista con los resultados de búsqueda
+                        renderizarBusquedaLista(data);
+                        showToast(`Búsqueda completada: ${data.length} resultados encontrados.`, "success");
+                    } else {
+                        showToast("Error en la API de búsqueda.", "error");
+                    }
+                } catch (err) {
+                    btnSubmit.disabled = false;
+                    btnSubmit.innerHTML = `<i class="fa-solid fa-filter"></i> Filtrar`;
+                    showToast("Fallo de conexión al buscar.", "error");
+                }
+            });
+        }
+
+        if (btnSearchClear) {
+            btnSearchClear.addEventListener("click", () => {
+                ragSearchForm.reset();
+                isSearchActive = false;
+                
+                // Colapsar acordeón
+                searchFiltersContainer.style.display = "none";
+                searchChevron.style.transform = "rotate(0deg)";
+                
+                // Volver a renderizar los datos originales del mes/sincronización actual
+                procesarYMostrarDatos();
+                showToast("Filtros limpiados.", "success");
+            });
+        }
+
+        function renderizarBusquedaLista(resultados) {
+            const container = document.getElementById("transactions-container");
+            if (resultados.length === 0) {
+                container.innerHTML = `
+                    <div class="empty-state">
+                        <i class="fa-solid fa-receipt"></i>
+                        <p>No se encontraron resultados para la búsqueda.</p>
+                    </div>
+                `;
+            } else {
+                container.innerHTML = "";
+                resultados.forEach((t) => {
+                    const styleClass = t.tipo === "ingreso" ? "ingreso-style" : "egreso-style";
+                    const sign = t.tipo === "ingreso" ? "+" : "-";
+                    const icon = t.tipo === "ingreso" ? "fa-circle-chevron-up" : "fa-circle-chevron-down";
+
+                    container.innerHTML += `
+                        <div class="item-transaction ${styleClass}">
+                            <div class="item-details">
+                                <div class="icon-wrapper"><i class="fa-solid ${icon}"></i></div>
+                                <div class="item-meta">
+                                    <h4>${t.categoria}</h4>
+                                    <p>${t.descripcion || 'Sin descripción'}</p>
+                                    <p style="font-size:0.72rem; color:var(--text-muted)"><i class="fa-regular fa-calendar"></i> ${t.fecha}</p>
+                                </div>
+                            </div>
+                            <div class="item-right">
+                                <div class="item-value">${sign} S/. ${t.monto.toFixed(2)}</div>
+                                <button class="btn-delete" onclick="eliminarTransaccion('${t.id}')">
+                                    <i class="fa-regular fa-trash-can"></i>
+                                </button>
+                            </div>
+                        </div>
+                    `;
+                });
             }
         }
 
