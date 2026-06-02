@@ -208,9 +208,9 @@ async def actualizar_resumen_consolidado(uid: str, monto: float, tipo: str, cate
     except Exception as e:
         logger.error(f"Error al actualizar de forma incremental el resumen para {uid}: {e}")
 
-async def consultar_tipo_cambio(moneda_origen: str, moneda_destino: str = "PEN") -> float:
+async def consultar_tipo_cambio(moneda_origen: str, moneda_destino: str = "PEN", fecha: Optional[str] = None) -> float:
     """
-    Consulta el tipo de cambio oficial en tiempo real entre dos monedas.
+    Consulta el tipo de cambio oficial (en tiempo real o histórico) entre dos monedas.
     Retorna el factor de conversión (ej. cuántos Soles es 1 Dólar).
     """
     origen = moneda_origen.upper().strip()
@@ -219,18 +219,74 @@ async def consultar_tipo_cambio(moneda_origen: str, moneda_destino: str = "PEN")
     if origen == destino:
         return 1.0
         
-    try:
-        res = await http_client.get(f"https://open.er-api.com/v6/latest/{origen}", timeout=10.0)
-        if res.status_code == 200:
-            data = res.json()
-            if data.get("result") == "success":
+    today_str = obtener_fecha_hora_lima().strftime("%Y-%m-%d")
+    is_historical = False
+    
+    if fecha:
+        try:
+            if fecha < today_str:
+                is_historical = True
+        except Exception:
+            pass
+            
+    if not is_historical:
+        # 1. Consulta en tiempo real con open.er-api.com
+        try:
+            res = await http_client.get(f"https://open.er-api.com/v6/latest/{origen}", timeout=10.0)
+            if res.status_code == 200:
+                data = res.json()
+                if data.get("result") == "success":
+                    rates = data.get("rates", {})
+                    rate = rates.get(destino)
+                    if rate:
+                        return float(rate)
+        except Exception as e:
+            logger.error(f"Error al consultar API de tipo de cambio en tiempo real: {e}")
+    else:
+        # 2. Consulta histórica
+        # Para USD/PEN y EUR/PEN, usamos el API oficial y gratuito del Banco Central de Reserva del Perú (BCRP)
+        series_map = {
+            ("USD", "PEN"): "PD04637PD",
+            ("EUR", "PEN"): "PD04647PD"
+        }
+        serie = series_map.get((origen, destino))
+        if serie:
+            try:
+                # El BCRP no publica fines de semana ni feriados. Consultamos un rango de 7 días hacia atrás
+                fecha_dt = datetime.strptime(fecha, "%Y-%m-%d")
+                fecha_ini_dt = fecha_dt - timedelta(days=7)
+                fecha_ini_str = fecha_ini_dt.strftime("%Y-%m-%d")
+                
+                url = f"https://estadisticas.bcrp.gob.pe/estadisticas/series/api/{serie}/json/{fecha_ini_str}/{fecha}/esp"
+                headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+                res = await http_client.get(url, headers=headers, timeout=10.0)
+                if res.status_code == 200:
+                    data = res.json()
+                    periods = data.get("periods", [])
+                    if periods:
+                        # Obtener el último período con un valor válido (no "n.d.")
+                        for period in reversed(periods):
+                            values = period.get("values", [])
+                            if values and values[0] != "n.d.":
+                                return float(values[0])
+            except Exception as e:
+                logger.error(f"Error al consultar API histórica del BCRP para {origen}->{destino} en fecha {fecha}: {e}")
+                
+        # Fallback histórico secundario: Frankfurter API (para otras combinaciones de monedas)
+        # Nota: Frankfurter no soporta PEN, pero sí USD/EUR etc.
+        try:
+            url = f"https://api.frankfurter.app/{fecha}?from={origen}&to={destino}"
+            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+            res = await http_client.get(url, headers=headers, timeout=10.0)
+            if res.status_code == 200:
+                data = res.json()
                 rates = data.get("rates", {})
                 rate = rates.get(destino)
                 if rate:
                     return float(rate)
-    except Exception as e:
-        logger.error(f"Error al consultar API de tipo de cambio: {e}")
-        
+        except Exception as e:
+            logger.error(f"Error al consultar API histórica Frankfurter para {origen}->{destino} en fecha {fecha}: {e}")
+            
     # Fallback estático estructurado para resiliencia offline/local
     fallbacks = {
         ("USD", "PEN"): 3.75,
@@ -306,7 +362,7 @@ async def crear_transaccion(trans: Transaction, usuario=Depends(obtener_usuario_
     original_monto_str = ""
     
     if moneda.upper() != "PEN":
-        tasa = await consultar_tipo_cambio(moneda, "PEN")
+        tasa = await consultar_tipo_cambio(moneda, "PEN", fecha=fecha_str)
         monto_final = trans.monto * tasa
         original_monto_str = f" [Equiv. a {moneda.upper()} {trans.monto:.2f} con T.C. {tasa:.4f}]"
         
@@ -819,7 +875,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
         
         if moneda_clean != "PEN":
             try:
-                tasa = await consultar_tipo_cambio(moneda_clean, "PEN")
+                tasa = await consultar_tipo_cambio(moneda_clean, "PEN", fecha=fecha_str)
                 monto_final = monto * tasa
                 tc_info = f" [Equiv. a {moneda_clean} {monto:.2f} con T.C. {tasa:.4f}]"
             except Exception as e:
@@ -1165,12 +1221,13 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                 },
                 {
                     "name": "consultar_tipo_cambio",
-                    "description": "Consulta el tipo de cambio oficial en tiempo real entre una moneda extranjera (ej. USD, EUR) y Soles (PEN).",
+                    "description": "Consulta el tipo de cambio oficial (en tiempo real o histórico) entre una moneda extranjera (ej. USD, EUR) y Soles (PEN).",
                     "parameters": {
                         "type": "OBJECT",
                         "properties": {
                             "moneda_origen": {"type": "STRING", "description": "Código de la moneda extranjera en 3 letras (ej. USD, EUR)."},
-                            "moneda_destino": {"type": "STRING", "description": "Código de la moneda de destino en 3 letras. Por defecto PEN."}
+                            "moneda_destino": {"type": "STRING", "description": "Código de la moneda de destino en 3 letras. Por defecto PEN."},
+                            "fecha": {"type": "STRING", "description": "Fecha específica en formato AAAA-MM-DD para consultar el tipo de cambio histórico (opcional)."}
                         },
                         "required": ["moneda_origen"]
                     }
@@ -1286,9 +1343,10 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                 elif name == "consultar_tipo_cambio":
                     moneda_origen = args.get("moneda_origen")
                     moneda_destino = args.get("moneda_destino", "PEN")
+                    fecha = args.get("fecha")
                     try:
-                        tasa = await consultar_tipo_cambio(moneda_origen, moneda_destino)
-                        result = f"TASA|{moneda_origen.upper()}|{moneda_destino.upper()}|{tasa:.4f}"
+                        tasa = await consultar_tipo_cambio(moneda_origen, moneda_destino, fecha=fecha)
+                        result = f"TASA|{moneda_origen.upper()}|{moneda_destino.upper()}|{tasa:.4f}|{fecha or 'HOY'}"
                     except Exception as e:
                         result = f"ERROR|No se pudo consultar la tasa: {e}"
                 logger.info(f"[PROFILING] Ejecucion de herramienta {name} tomo: {time.time() - t_tool_start:.4f}s")
@@ -1437,7 +1495,9 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                             moneda_origen = partes[1]
                             moneda_destino = partes[2]
                             tasa = partes[3]
-                            friendly_msg = f"💱 *Tipo de Cambio en Tiempo Real* 💱\n\n" \
+                            t_fecha = partes[4] if len(partes) > 4 else "HOY"
+                            tipo_tc = f"Histórico ({t_fecha})" if t_fecha != "HOY" else "en Tiempo Real"
+                            friendly_msg = f"💱 *Tipo de Cambio {tipo_tc}* 💱\n\n" \
                                            f"1 {moneda_origen} = {tasa} {moneda_destino}\n\n" \
                                            f"🤖 _¡Tus transacciones en moneda extranjera se convierten a Soles automáticamente!_"
                         else:
