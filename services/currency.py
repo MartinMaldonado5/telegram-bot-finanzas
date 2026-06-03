@@ -1,9 +1,9 @@
-from typing import Optional
 from datetime import datetime, timedelta
 from config import obtener_fecha_hora_lima, logger
 from database import http_client
 
-async def consultar_tipo_cambio(moneda_origen: str, moneda_destino: str = "PEN", fecha: Optional[str] = None) -> float:
+async def consultar_tipo_cambio(moneda_origen: str, moneda_destino: str = "PEN", fecha: str | None = None) -> float:
+
     """
     Consulta el tipo de cambio oficial (en tiempo real o histórico) entre dos monedas.
     Retorna el factor de conversión (ej. cuántos Soles es 1 Dólar).
