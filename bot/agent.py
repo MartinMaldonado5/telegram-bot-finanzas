@@ -307,6 +307,9 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     11. Si el usuario pregunta por el tipo de cambio, o quiere saber a cuánto cotiza el dólar o el euro, llama a 'consultar_tipo_cambio'.
     12. Si el usuario quiere registrar una transacción en una moneda extranjera, llama de inmediato a la herramienta 'registrar_transaccion' pasándole el parámetro 'moneda' adecuado. La herramienta se encarga de la conversión internamente de forma automática.
     13. VERIFICACIÓN Y AUTO-SANACIÓN: Si el usuario te pide comprobar la consistencia de sus balances o si sientes que hay errores lógicos en el resumen acumulado, debes llamar a la herramienta 'verificar_consistencia_datos'. Si el resultado indica discrepancias ('INCONSISTENTE'), llama inmediatamente a la herramienta 'reparar_balances_desalineados' en el siguiente turno para sanar los datos de forma autónoma.
+    14. PLATAFORMA WEB DEL PROYECTO: Este proyecto cuenta con una aplicación web interactiva en tiempo real (Panel o Plataforma Web) ubicada en: https://finanzaslima.online
+        - Si el usuario te pregunta por la página web, la plataforma, el panel, la app o cómo ver sus gráficos e iniciar sesión, respóndele de manera amigable y clara proporcionándole el enlace directo: https://finanzaslima.online.
+        - Explícale que en la web puede ver sus gráficos de gastos e ingresos interactivos, revisar el historial completo de sus movimientos financieros y generar el código de 6 dígitos para la vinculación con Telegram.
     """
 
     # Definición de herramientas en formato OpenAPI para la API REST de Gemini
