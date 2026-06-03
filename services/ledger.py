@@ -95,3 +95,20 @@ async def actualizar_resumen_consolidado(uid: str, monto: float, tipo: str, cate
         logger.info(f"📊 Resumen consolidado {operacion} exitosamente para {uid}. Cambio Neto: S/. {inc_neto:.2f}")
     except Exception as e:
         logger.error(f"Error al actualizar de forma incremental el resumen para {uid}: {e}")
+
+async def forzar_recalculo_resumen(uid: str) -> dict:
+    """
+    Elimina el resumen consolidado general existente y lo vuelve a calcular sumando todas las transacciones.
+    Retorna el nuevo resumen.
+    """
+    if not db:
+        return {}
+    try:
+        ref_resumen = db.collection("usuarios").document(uid).collection("resumen").document("general")
+        await ref_resumen.delete()
+        logger.info(f"♻️ Forzando recalculo completo de resumen para usuario {uid}...")
+        return await obtener_o_inicializar_resumen(uid)
+    except Exception as e:
+        logger.error(f"Error al forzar recalculo del resumen para {uid}: {e}")
+        return {}
+

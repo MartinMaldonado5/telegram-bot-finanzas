@@ -3,7 +3,8 @@ from google.cloud import firestore
 from config import logger, obtener_fecha_hora_lima
 from database import db
 from services.currency import consultar_tipo_cambio
-from services.ledger import obtener_o_inicializar_resumen, actualizar_resumen_consolidado
+from services.ledger import obtener_o_inicializar_resumen, actualizar_resumen_consolidado, forzar_recalculo_resumen
+
 
 class BotTools:
     """
@@ -219,3 +220,60 @@ class BotTools:
             return f"DATOS|{len(resultados)}|S/. {total_monto:.2f}|" + "\n".join(lines)
         except Exception as e:
             return f"ERROR|Error al ejecutar consulta: {e}"
+
+    async def verificar_consistencia_datos(self) -> str:
+        """
+        Verifica si la suma matemática de todas las transacciones individuales coincide con el resumen consolidado en Firestore.
+        """
+        try:
+            # 1. Obtener todas las transacciones individuales
+            docs = db.collection("usuarios").document(self.uid).collection("transacciones").select(["monto", "tipo"]).stream()
+            sum_ingresos = 0.0
+            sum_egresos = 0.0
+            async for doc in docs:
+                data = doc.to_dict()
+                monto = float(data.get("monto", 0.0))
+                tipo = data.get("tipo", "").lower()
+                if tipo == "ingreso":
+                    sum_ingresos += monto
+                elif tipo == "egreso":
+                    sum_egresos += monto
+            
+            sum_neto = sum_ingresos - sum_egresos
+            
+            # 2. Obtener resumen consolidado actual
+            resumen = await obtener_o_inicializar_resumen(self.uid)
+            resumen_ingresos = float(resumen.get("total_ingresos", 0.0))
+            resumen_egresos = float(resumen.get("total_egresos", 0.0))
+            resumen_neto = float(resumen.get("balance_neto", 0.0))
+            
+            # 3. Comparar
+            diff_ingresos = abs(sum_ingresos - resumen_ingresos)
+            diff_egresos = abs(sum_egresos - resumen_egresos)
+            diff_neto = abs(sum_neto - resumen_neto)
+            
+            umbral = 0.01
+            if diff_ingresos < umbral and diff_egresos < umbral and diff_neto < umbral:
+                return f"CONSISTENTE|El balance de tu cuenta es consistente. Suma de transacciones: Ingresos S/. {sum_ingresos:.2f}, Egresos S/. {sum_egresos:.2f}, Neto S/. {sum_neto:.2f}. Resumen en base de datos: Ingresos S/. {resumen_ingresos:.2f}, Egresos S/. {resumen_egresos:.2f}, Neto S/. {resumen_neto:.2f}. Todo coincide perfectamente."
+            else:
+                return f"INCONSISTENTE|Se detectaron discrepancias entre las transacciones individuales y el balance consolidado.\n- Transacciones: Ingresos S/. {sum_ingresos:.2f}, Egresos S/. {sum_egresos:.2f}, Neto S/. {sum_neto:.2f}.\n- Resumen consolidado: Ingresos S/. {resumen_ingresos:.2f}, Egresos S/. {resumen_egresos:.2f}, Neto S/. {resumen_neto:.2f}.\n\n⚠️ Por favor, ejecuta la herramienta 'reparar_balances_desalineados' para recalcular el balance consolidado y sanar los datos automáticamente."
+        except Exception as e:
+            return f"ERROR|No se pudo verificar la consistencia de los datos: {e}"
+
+    async def reparar_balances_desalineados(self) -> str:
+        """
+        Borra el resumen consolidado general y lo recalcula sumando de forma atómica todas las transacciones individuales.
+        """
+        try:
+            nuevo_resumen = await forzar_recalculo_resumen(self.uid)
+            if not nuevo_resumen:
+                return "ERROR|No se pudo recalcular el resumen."
+            
+            res_ingresos = float(nuevo_resumen.get("total_ingresos", 0.0))
+            res_egresos = float(nuevo_resumen.get("total_egresos", 0.0))
+            res_neto = float(nuevo_resumen.get("balance_neto", 0.0))
+            
+            return f"CORREGIDO|Éxito: El balance consolidado ha sido recalculado desde cero a partir de tus transacciones individuales. Nuevo Balance Consolidado:\n- Ingresos Totales: S/. {res_ingresos:.2f}\n- Egresos Totales: S/. {res_egresos:.2f}\n- Saldo Neto: S/. {res_neto:.2f}"
+        except Exception as e:
+            return f"ERROR|No se pudo completar la reparación: {e}"
+

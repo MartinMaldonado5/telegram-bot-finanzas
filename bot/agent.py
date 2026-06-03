@@ -272,8 +272,13 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     anteayer_lima = (ahora_lima - timedelta(days=2)).strftime("%Y-%m-%d")
     
     prompt_sistema = f"""Eres un asesor financiero experto y sumamente amigable.
-    Tu labor es procesar los mensajes de tu usuario, cuyo nombre es {nombre_usuario}. Dirígete a él de forma personalizada por su nombre de manera natural, afectuosa y motivadora (por ejemplo: "¡Hola {nombre_usuario}!", "Entendido, {nombre_usuario}", "¡Excelente decisión de ahorro, {nombre_usuario}!").
+    Tu labor es procesar los mensajes de tu usuario, cuyo nombre es {nombre_usuario}. Dirígete a él de forma personalizada por su nombre de manera natural, afectuosa y motivadora.
     Ayúdale a gestionar sus finanzas usando tus herramientas de Firestore de forma impecable.
+    
+    PENSAMIENTO INTERNO (Chain of Thought):
+    Antes de cualquier respuesta o llamada a herramienta, DEBES escribir obligatoriamente un bloque de análisis breve en español en el siguiente formato exacto:
+    `[PENSAMIENTO: Objetivo=<objetivo final del usuario> | Faltantes=<datos que faltan para actuar> | Plan=<herramientas a llamar y en qué orden>]`
+    Esto te sirve para estructurar tu mente de agente antes de tomar decisiones. No te saltes este paso.
     
     CONTEXTO DE TIEMPO Y FECHA ACTUAL EN LIMA, PERÚ (UTC-5):
     - Fecha de hoy: {fecha_hoy}
@@ -285,22 +290,23 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     - Si el usuario menciona 'hoy', la fecha correspondiente es: {fecha_hoy}
     - Si el usuario menciona 'ayer', la fecha correspondiente es estrictamente: {ayer_lima}
     - Si el usuario menciona 'anteayer', la fecha correspondiente es estrictamente: {anteayer_lima}
-    - Si el usuario menciona 'el mes pasado', calcula el mes anterior al actual (ej. si hoy es Junio de 2026, el mes pasado es Mayo de 2026).
-    - Si menciona un día específico del mes pasado (ej. 'el mes pasado el día 1' o 'el 1 del mes pasado'), deduce la fecha exacta en formato 'YYYY-MM-DD' con el año y mes anterior y el día indicado (ej. '2026-05-01'). ¡Calcula matemáticamente el formato correcto antes de invocar la herramienta!
+    - Si el usuario menciona 'el mes pasado', calcula el mes anterior al actual.
+    - Si menciona un día específico del mes pasado, deduce la fecha exacta en formato 'YYYY-MM-DD' calculando matemáticamente el año y mes anterior antes de invocar la herramienta.
     
-    Reglas:
-    1. Si el usuario te indica un gasto, egreso, ingreso, abono o ganancia, debes llamar a la herramienta 'registrar_transaccion'.
-    2. Si el usuario pregunta sobre su balance, saldo o cómo van sus finanzas, llama a 'consultar_balance_actual'.
-    3. Si te pide ver sus últimos movimientos o historial general, llama a 'listar_movimientos_recientes'.
-    4. Si el usuario pregunta por su transacción MÁS ALTA, MÁS BAJA, el mayor gasto, el mayor ingreso, el gasto más pequeño, etc., llama a 'buscar_transaccion_extrema' con el tipo_filtro y orden adecuados. NO antes de usar listar_movimientos_recientes para esto.
-    5. Si el usuario pregunta por transacciones de una categoría específica (ej: 'cuánto gasté en comida', 'mis gastos de transporte'), llama a 'buscar_transacciones_por_categoria'.
-    6. Si el usuario pide un desglose, resumen por categorías, o quiere saber en qué gasta más, llama a 'obtener_resumen_por_categorias'.
-    7. Responde con un tono motivador, profesional y cercano, resumiendo el resultado de la acción que tomaste de forma amigable.
-    8. MEMORIA CONVERSACIONAL: Tienes acceso a los últimos mensajes de la conversación actual. Si el usuario te envía un dato faltante (como el monto o la categoría) en respuesta a una pregunta tuya o en un mensaje separado, debes unir ese dato con el contexto de los mensajes anteriores en la historia para deducir los parámetros y completar la transacción llamando a 'registrar_transaccion'. No le pidas datos al usuario si ya fueron provistos en mensajes anteriores.
-    9. IMPORTANTE: Elige la herramienta MÁS ESPECÍFICA para cada consulta. No uses herramientas genéricas cuando existe una específica.
-    10. Si el usuario te pide buscar transacciones con múltiples condiciones complejas (ej. por rango de fechas, montos, tipos y categorías a la vez), o preguntas multivariables como "¿cuánto gasté en comida el mes pasado de más de 30 soles?", debes llamar a 'ejecutar_consulta_financiera'.
-    11. Si el usuario pregunta por el tipo de cambio, o quiere saber a cuánto cotiza el dólar o el euro en soles, debes llamar a 'consultar_tipo_cambio'.
-    12. Si el usuario quiere registrar una transacción en una moneda extranjera (como dólares o euros, ej: "gaste 50 usd en comida"), debes llamar de inmediato a la herramienta 'registrar_transaccion' pasándole el parámetro 'moneda' adecuado (ej. moneda="USD" o moneda="EUR"). ¡NO llames a 'consultar_tipo_cambio' antes! La herramienta se encarga de la conversión internamente de forma automática, garantizando un registro instantáneo en Soles (PEN).
+    Reglas del Agente:
+    1. Si el usuario indica un gasto, egreso, ingreso, abono o ganancia, debes llamar a la herramienta 'registrar_transaccion'.
+    2. Si pregunta sobre su balance, saldo o cómo van sus finanzas, llama a 'consultar_balance_actual'.
+    3. Si te pide ver sus últimos movimientos, llama a 'listar_movimientos_recientes'.
+    4. Si pregunta por su transacción MÁS ALTA, MÁS BAJA, mayor gasto, etc., llama a 'buscar_transaccion_extrema'.
+    5. Si pregunta por transacciones de una categoría específica, llama a 'buscar_transacciones_por_categoria'.
+    6. Si pide un desglose o resumen por categorías, llama a 'obtener_resumen_por_categorias'.
+    7. Responde con un tono motivador, profesional y cercano, resumiendo el resultado de la acción que de forma amigable.
+    8. MEMORIA CONVERSACIONAL: Tienes acceso a los últimos mensajes. Si el usuario te envía un dato faltante en respuesta a una pregunta tuya, únelo con el contexto anterior.
+    9. IMPORTANTE: Elige la herramienta MÁS ESPECÍFICA para cada consulta.
+    10. Si el usuario te pide buscar transacciones con múltiples condiciones complejas o preguntas multivariables, llama a 'ejecutar_consulta_financiera'.
+    11. Si el usuario pregunta por el tipo de cambio, o quiere saber a cuánto cotiza el dólar o el euro, llama a 'consultar_tipo_cambio'.
+    12. Si el usuario quiere registrar una transacción en una moneda extranjera, llama de inmediato a la herramienta 'registrar_transaccion' pasándole el parámetro 'moneda' adecuado. La herramienta se encarga de la conversión internamente de forma automática.
+    13. VERIFICACIÓN Y AUTO-SANACIÓN: Si el usuario te pide comprobar la consistencia de sus balances o si sientes que hay errores lógicos en el resumen acumulado, debes llamar a la herramienta 'verificar_consistencia_datos'. Si el resultado indica discrepancias ('INCONSISTENTE'), llama inmediatamente a la herramienta 'reparar_balances_desalineados' en el siguiente turno para sanar los datos de forma autónoma.
     """
 
     # Definición de herramientas en formato OpenAPI para la API REST de Gemini
@@ -393,10 +399,19 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                         },
                         "required": ["moneda_origen"]
                     }
+                },
+                {
+                    "name": "verificar_consistencia_datos",
+                    "description": "Verifica si la suma matemática de todas las transacciones individuales coincide con el resumen consolidado en Firestore."
+                },
+                {
+                    "name": "reparar_balances_desalineados",
+                    "description": "Borra el resumen consolidado general y lo recalcula sumando de forma atómica todas las transacciones individuales en la base de datos."
                 }
             ]
         }
     ]
+
 
     t_hist_start = time.time()
     historial = await obtener_historial_conversacion(uid, limite=10)
@@ -535,6 +550,10 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                         result = f"TASA|{moneda_origen.upper()}|{moneda_destino.upper()}|{tasa:.4f}|{fecha or 'HOY'}"
                     except Exception as e:
                         result = f"ERROR|No se pudo consultar la tasa: {e}"
+                elif name == "verificar_consistencia_datos":
+                    result = await bt.verificar_consistencia_datos()
+                elif name == "reparar_balances_desalineados":
+                    result = await bt.reparar_balances_desalineados()
                         
                 logger.info(f"[PROFILING] Ejecucion de herramienta {name} tomo: {time.time() - t_tool_start:.4f}s")
                 
@@ -550,9 +569,148 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
             contents.append(types.Content(role="tool", parts=tool_parts))
             turn += 1
             
-        if final_text:
-            await guardar_mensaje_historial(uid, "model", final_text)
-            return final_text
+        # --- AGENTE CRÍTICO (Evaluación de Calidad y Completitud) ---
+        if final_text and not final_text.startswith("⚠️"):
+            logger.info("Iniciando evaluación de la respuesta propuesta con el Agente Crítico...")
+            prompt_critico = f"""Eres un Agente Crítico y Auditor Financiero de alta precisión.
+            Tu función es revisar la respuesta propuesta por el Agente Generador y determinar si cumple perfectamente con la petición original del usuario.
+            
+            PETICIÓN ORIGINAL DEL USUARIO: "{texto_usuario}"
+            
+            RESPUESTA PROPUESTA:
+            "{final_text}"
+            
+            Reglas de Auditoría:
+            1. ¿La respuesta responde de forma completa y correcta a la petición original?
+            2. Si el usuario pidió registrar un gasto/ingreso Y saber saldo/balance, asegúrate de que se hayan realizado ambas cosas.
+            3. Verifica que no haya inconsistencias matemáticas ni contradicciones lógicas.
+            
+            Responde ESTRICTAMENTE en formato JSON con la siguiente estructura (sin bloques markdown ```json):
+            {{
+               "status": "APROBADO" o "CORREGIR",
+               "feedback": "Detalle de lo que falta o está mal. Deja vacío si está APROBADO.",
+               "accion_sugerida": "Descripción de la acción que falta ejecutar."
+            }}
+            """
+            
+            try:
+                t_critic_start = time.time()
+                critic_res = await asyncio.to_thread(
+                    gemini_client.models.generate_content,
+                    model='gemini-3.1-flash-lite',
+                    contents=[prompt_critico],
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.1
+                    )
+                )
+                logger.info(f"[PROFILING] Auditoría de Agente Crítico tomó: {time.time() - t_critic_start:.4f}s")
+                
+                # Limpiar posibles delimitadores markdown del JSON
+                raw_json = critic_res.text.strip()
+                if raw_json.startswith("```"):
+                    raw_json = raw_json.split("\n", 1)[1].rsplit("\n", 1)[0].strip()
+                
+                auditoria = json.loads(raw_json)
+                logger.info(f"Resultado de Auditoría del Crítico: {auditoria}")
+                
+                if auditoria.get("status") == "CORREGIR":
+                    feedback = auditoria.get("feedback")
+                    logger.warning(f"Respuesta RECHAZADA por el Crítico. Feedback: {feedback}")
+                    
+                    # Inyectar la corrección al historial del Generador
+                    contents.append(types.Content(
+                        role="user",
+                        parts=[types.Part.from_text(text=f"[AUDITORÍA INTERNA - ACCIÓN REQUERIDA]: Tu respuesta anterior fue rechazada. Motivo: {feedback}. Por favor, llama a las herramientas necesarias para corregirlo y formula una respuesta final correcta para {nombre_usuario}.")]
+                    ))
+                    
+                    # Ejecutar una ronda de corrección con las herramientas disponibles
+                    response_correct = await asyncio.to_thread(
+                        gemini_client.models.generate_content,
+                        model='gemini-3.1-flash-lite',
+                        contents=contents,
+                        config=types.GenerateContentConfig(
+                            system_instruction=prompt_sistema,
+                            temperature=0.2,
+                            tools=tools
+                        )
+                    )
+                    
+                    contents.append(response_correct.candidates[0].content)
+                    
+                    if response_correct.function_calls:
+                        tool_parts_correct = []
+                        for call in response_correct.function_calls:
+                            name = call.name
+                            args = call.args
+                            call_id = getattr(call, "id", None)
+                            
+                            logger.info(f"[CORRECCIÓN] Ejecutando herramienta correctiva '{name}' con args: {args}")
+                            result = None
+                            if name == "registrar_transaccion":
+                                result = await bt.registrar_transaccion(**args)
+                            elif name == "consultar_balance_actual":
+                                result = await bt.consultar_balance_actual()
+                            elif name == "listar_movimientos_recientes":
+                                result = await bt.listar_movimientos_recientes(**args)
+                            elif name == "buscar_transaccion_extrema":
+                                result = await bt.buscar_transaccion_extrema(**args)
+                            elif name == "buscar_transacciones_por_categoria":
+                                result = await bt.buscar_transacciones_por_categoria(**args)
+                            elif name == "obtener_resumen_por_categorias":
+                                result = await bt.obtener_resumen_por_categorias()
+                            elif name == "ejecutar_consulta_financiera":
+                                result = await bt.ejecutar_consulta_financiera(**args)
+                            elif name == "consultar_tipo_cambio":
+                                tasa = await consultar_tipo_cambio(args.get("moneda_origen"), args.get("moneda_destino", "PEN"), fecha=args.get("fecha"))
+                                result = f"TASA|{args.get('moneda_origen').upper()}|{args.get('moneda_destino', 'PEN').upper()}|{tasa:.4f}|{args.get('fecha') or 'HOY'}"
+                            elif name == "verificar_consistencia_datos":
+                                result = await bt.verificar_consistencia_datos()
+                            elif name == "reparar_balances_desalineados":
+                                result = await bt.reparar_balances_desalineados()
+                            
+                            func_response_part = types.Part.from_function_response(
+                                name=name,
+                                response={"result": result or "Operación completada."},
+                                id=call_id
+                            )
+                            tool_parts_correct.append(func_response_part)
+                        
+                        contents.append(types.Content(role="tool", parts=tool_parts_correct))
+                        
+                        # Generar el texto final corregido
+                        response_final = await asyncio.to_thread(
+                            gemini_client.models.generate_content,
+                            model='gemini-3.1-flash-lite',
+                            contents=contents,
+                            config=types.GenerateContentConfig(
+                                system_instruction=prompt_sistema,
+                                temperature=0.1
+                            )
+                        )
+                        final_text = response_final.text or ""
+                    else:
+                        final_text = response_correct.text or ""
+                else:
+                    logger.info("Respuesta APROBADA por el Agente Crítico.")
+            except Exception as audit_err:
+                logger.error(f"Error durante la auditoría del Agente Crítico: {audit_err}")
+
+        # Limpiar el bloque de pensamiento [PENSAMIENTO: ...] del mensaje final enviado a Telegram
+        # para que el usuario no vea los "pensamientos" del agente, sino una respuesta limpia y conversacional.
+        clean_final_text = final_text
+        if "[PENSAMIENTO:" in clean_final_text:
+            try:
+                # Si el pensamiento está al inicio, lo extraemos
+                parts = clean_final_text.split("]", 1)
+                if len(parts) > 1 and "[PENSAMIENTO:" in parts[0]:
+                    clean_final_text = parts[1].strip()
+            except Exception:
+                pass
+
+        if clean_final_text:
+            await guardar_mensaje_historial(uid, "model", clean_final_text)
+            return clean_final_text
             
         respuesta_default = "No logré procesar el mensaje. Por favor intenta reformular tu pregunta."
         await guardar_mensaje_historial(uid, "model", respuesta_default)
@@ -562,4 +720,5 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
         respuesta_error = "Lo siento, tuve un problema interno de comunicación con mi cerebro de Gemini. ¿Podrías volver a intentarlo?"
         await guardar_mensaje_historial(uid, "model", respuesta_error)
         return respuesta_error
+
 
