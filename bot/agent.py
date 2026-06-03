@@ -558,10 +558,12 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                 logger.info(f"[PROFILING] Ejecucion de herramienta {name} tomo: {time.time() - t_tool_start:.4f}s")
                 
                 # Crear la parte de respuesta de función
-                func_response_part = types.Part.from_function_response(
-                    name=name,
-                    response={"result": result or "Operación completada sin valor de retorno."},
-                    id=call_id
+                func_response_part = types.Part(
+                    function_response=types.FunctionResponse(
+                        name=name,
+                        response={"result": result or "Operación completada sin valor de retorno."},
+                        id=call_id
+                    )
                 )
                 tool_parts.append(func_response_part)
                 
@@ -669,10 +671,12 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                             elif name == "reparar_balances_desalineados":
                                 result = await bt.reparar_balances_desalineados()
                             
-                            func_response_part = types.Part.from_function_response(
-                                name=name,
-                                response={"result": result or "Operación completada."},
-                                id=call_id
+                            func_response_part = types.Part(
+                                function_response=types.FunctionResponse(
+                                    name=name,
+                                    response={"result": result or "Operación completada."},
+                                    id=call_id
+                                )
                             )
                             tool_parts_correct.append(func_response_part)
                         
@@ -716,7 +720,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
         await guardar_mensaje_historial(uid, "model", respuesta_default)
         return respuesta_default
     except Exception as e:
-        logger.error(f"Error en el flujo del agente de Gemini (SDK Oficial): {e}")
+        logger.error(f"Error en el flujo del agente de Gemini (SDK Oficial): {e}", exc_info=True)
         respuesta_error = "Lo siento, tuve un problema interno de comunicación con mi cerebro de Gemini. ¿Podrías volver a intentarlo?"
         await guardar_mensaje_historial(uid, "model", respuesta_error)
         return respuesta_error
