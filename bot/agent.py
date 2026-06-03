@@ -14,6 +14,7 @@ from firebase_admin import auth
 from config import settings, logger, obtener_fecha_hora_lima
 from database import db, http_client
 from bot.tools import BotTools
+from services.currency import consultar_tipo_cambio
 
 # Inicializar el cliente oficial de Google GenAI
 try:
@@ -455,33 +456,62 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     if not gemini_client:
         logger.error("Cliente oficial Google GenAI no está inicializado.")
         return "⚠️ Error: El motor de Inteligencia Artificial (Gemini) no está configurado en el servidor."
-
     try:
-        t_first_start = time.time()
-        
-        response = await asyncio.to_thread(
-            gemini_client.models.generate_content,
-            model='gemini-3.1-flash-lite',
-            contents=historial,
-            config=types.GenerateContentConfig(
-                system_instruction=prompt_sistema,
-                temperature=0.2,
-                tools=tools
+        # Convertir el historial a una lista de objetos Content del SDK
+        contents = []
+        for msg in historial:
+            if isinstance(msg, dict):
+                parts = []
+                for p in msg.get("parts", []):
+                    if isinstance(p, dict) and "text" in p:
+                        parts.append(types.Part.from_text(text=p["text"]))
+                    else:
+                        parts.append(p)
+                contents.append(types.Content(role=msg.get("role"), parts=parts))
+            else:
+                contents.append(msg)
+
+        max_turns = 5
+        turn = 0
+        final_text = ""
+
+        while turn < max_turns:
+            t_turn_start = time.time()
+            response = await asyncio.to_thread(
+                gemini_client.models.generate_content,
+                model='gemini-3.1-flash-lite',
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=prompt_sistema,
+                    temperature=0.2,
+                    tools=tools
+                )
             )
-        )
-        
-        logger.info(f"[PROFILING] Primera llamada oficial a Gemini tomó: {time.time() - t_first_start:.4f}s")
-        function_calls = response.function_calls
-        
-        if function_calls:
+            
+            logger.info(f"[PROFILING] Turno {turn} de Gemini tomó: {time.time() - t_turn_start:.4f}s")
+            
+            # Registrar el contenido devuelto por el modelo
+            model_content = response.candidates[0].content
+            contents.append(model_content)
+            
+            function_calls = response.function_calls
+            if not function_calls:
+                # No hay llamadas a funciones en este turno; obtuvimos la respuesta final
+                final_text = response.text or ""
+                break
+                
+            # Hay llamadas a funciones. Ejecutamos todas en este turno
+            tool_parts = []
             for call in function_calls:
                 name = call.name
                 args = call.args
+                call_id = getattr(call, "id", None)
                 
+                logger.info(f"Gemini solicita ejecutar herramienta '{name}' con argumentos: {args}")
                 t_tool_start = time.time()
                 result = None
                 
-                # Ejecutar herramienta mapeada al objeto BotTools instanciado para esta sesión
+                # Ejecutar herramienta mapeada al objeto BotTools
                 if name == "registrar_transaccion":
                     result = await bt.registrar_transaccion(**args)
                 elif name == "consultar_balance_actual":
@@ -505,174 +535,31 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                         result = f"TASA|{moneda_origen.upper()}|{moneda_destino.upper()}|{tasa:.4f}|{fecha or 'HOY'}"
                     except Exception as e:
                         result = f"ERROR|No se pudo consultar la tasa: {e}"
+                        
                 logger.info(f"[PROFILING] Ejecucion de herramienta {name} tomo: {time.time() - t_tool_start:.4f}s")
                 
-                if result:
-                    # Bypass de la segunda llamada a Gemini para respuestas instantáneas
-                    friendly_msg = ""
-                    if name == "registrar_transaccion":
-                        if "Éxito" in result:
-                            monto = args.get("monto", 0.0)
-                            tipo = args.get("tipo", "egreso").lower()
-                            categoria = args.get("categoria", "Otros")
-                            descripcion = args.get("descripcion", "")
-                            fecha = args.get("fecha", obtener_fecha_hora_lima().strftime("%Y-%m-%d"))
-                            moneda = args.get("moneda", "PEN").upper()
-                            
-                            monto_soles = monto
-                            if "S/. " in result:
-                                try:
-                                    monto_soles = float(result.split("S/. ")[1].split(" ")[0])
-                                except Exception:
-                                    pass
-                                    
-                            original_info = ""
-                            if moneda != "PEN":
-                                original_info = f" ({moneda} {monto:.2f})"
-                            
-                            emoji_tipo = "💵" if tipo == "ingreso" else "💸"
-                            tipo_label = "Ingreso" if tipo == "ingreso" else "Egreso"
-                            
-                            friendly_msg = f"✨ *¡Transacción Registrada!* ✨\n\n" \
-                                           f"{emoji_tipo} *Tipo:* {tipo_label}\n" \
-                                           f"💰 *Monto:* S/. {monto_soles:.2f}{original_info}\n" \
-                                           f"🏷️ *Categoría:* {categoria}\n" \
-                                           f"💬 *Detalle:* {descripcion or 'Sin descripción'}\n" \
-                                           f"📅 *Fecha:* {fecha}\n\n" \
-                                           f"🤖 _¡Tu panel web ya está actualizado en tiempo real!_\n" \
-                                           f"🔗 Visualízalo aquí: https://finanzaslima.online"
-                        else:
-                            friendly_msg = f"❌ *No se pudo registrar la transacción:*\n\n{result}"
-                    
-                    elif name == "consultar_balance_actual":
-                        try:
-                            parts = result.split("|")
-                            balance_neto = float(parts[0].split("S/.")[1].strip().replace(",", ""))
-                            ingresos = float(parts[1].split("S/.")[1].strip().replace(",", ""))
-                            egresos = float(parts[2].split("S/.")[1].strip().replace(",", ""))
-                            
-                            emoji_balance = "⚖️"
-                            alerta = ""
-                            if balance_neto < 0:
-                                emoji_balance = "🚨"
-                                alerta = "\n⚠️ *¡Cuidado!* Tu saldo neto actual es negativo."
-                            
-                            friendly_msg = f"📊 *Resumen de tu Balance Actual* 📊\n\n" \
-                                           f"💵 *Ingresos Totales:* S/. {ingresos:.2f}\n" \
-                                           f"💸 *Egresos Totales:* S/. {egresos:.2f}\n" \
-                                           f"{emoji_balance} *Saldo Neto:* *S/. {balance_neto:.2f}*\n{alerta}\n" \
-                                           f"🤖 _Visualiza tus gráficos y detalles en: https://finanzaslima.online_"
-                        except Exception:
-                            friendly_msg = f"📊 *Balance actual:*\n\n{result}"
-                            
-                    elif name == "listar_movimientos_recientes":
-                        friendly_msg = f"📋 *Tus Movimientos Recientes* 📋\n\n{result}\n\n" \
-                                       f"🤖 _Ver historial completo en la web._\n" \
-                                       f"🔗 Enlace: https://finanzaslima.online"
-                    
-                    elif name == "buscar_transaccion_extrema":
-                        orden_label = args.get("orden", "mayor")
-                        if result.startswith("ENCONTRADA|"):
-                            partes = result.split("|")
-                            t_tipo = partes[1]
-                            t_monto = partes[2]
-                            t_cat = partes[3]
-                            t_desc = partes[4]
-                            t_fecha = partes[5]
-                            emoji_ord = "🏆" if orden_label == "mayor" else "📉"
-                            friendly_msg = f"{emoji_ord} *Transacción {'Más Alta' if orden_label == 'mayor' else 'Más Baja'}* {emoji_ord}\n\n" \
-                                           f"📌 *Tipo:* {t_tipo}\n" \
-                                           f"💰 *Monto:* {t_monto}\n" \
-                                           f"🏷️ *Categoría:* {t_cat}\n" \
-                                           f"💬 *Detalle:* {t_desc}\n" \
-                                           f"📅 *Fecha:* {t_fecha}\n\n" \
-                                           f"🤖 _Visualiza y filtra tus transacciones en: https://finanzaslima.online_"
-                        elif result.startswith("VACIO|"):
-                            friendly_msg = f"📭 {result.split('|', 1)[1]}"
-                        else:
-                            friendly_msg = f"❌ {result.split('|', 1)[1] if '|' in result else result}"
-                    
-                    elif name == "buscar_transacciones_por_categoria":
-                        if result.startswith("DATOS|"):
-                            partes = result.split("|", 4)
-                            c_cat = partes[1]
-                            c_count = partes[2]
-                            c_total = partes[3]
-                            c_lines = partes[4]
-                            friendly_msg = f"🏷️ *Transacciones en '{c_cat}'* 🏷️\n\n" \
-                                           f"📊 *Total:* {c_total} en {c_count} movimientos\n\n" \
-                                           f"{c_lines}\n\n" \
-                                           f"🤖 _Consulta tu historial completo y gráficos en: https://finanzaslima.online_"
-                        elif result.startswith("VACIO|"):
-                            friendly_msg = f"📭 {result.split('|', 1)[1]}"
-                        else:
-                            friendly_msg = f"❌ {result.split('|', 1)[1] if '|' in result else result}"
-                    
-                    elif name == "obtener_resumen_por_categorias":
-                        if result.startswith("RESUMEN|"):
-                            data_str = result.split("|", 1)[1]
-                            cat_entries = data_str.split(";")
-                            lines_out = []
-                            for entry in cat_entries:
-                                parts_cat = entry.split("|")
-                                if len(parts_cat) == 5:
-                                    cat_name, count, ing, egr, neto = parts_cat
-                                    emoji_cat = {"Comida": "🍔", "Transporte": "🚗", "Sueldo": "💰", "Hogar": "🏠", "Entretenimiento": "🍿", "Otros": "⚙️"}.get(cat_name, "📁")
-                                    lines_out.append(f"{emoji_cat} *{cat_name}* ({count} mov.)\n   Ingresos: S/. {ing} | Egresos: S/. {egr}")
-                            friendly_msg = f"📊 *Desglose por Categorías* 📊\n\n" + "\n\n".join(lines_out) + f"\n\n🤖 _Detalle completo en: https://finanzaslima.online_"
-                        elif result.startswith("VACIO|"):
-                            friendly_msg = f"📭 {result.split('|', 1)[1]}"
-                        else:
-                            friendly_msg = f"❌ {result.split('|', 1)[1] if '|' in result else result}"
-                            
-                    elif name == "ejecutar_consulta_financiera":
-                        if result.startswith("DATOS|"):
-                            partes = result.split("|", 3)
-                            total_count = partes[1]
-                            total_sum = partes[2]
-                            c_lines = partes[3]
-                            friendly_msg = f"🔍 *Resultado de tu Búsqueda Avanzada* 🔍\n\n" \
-                                           f"📊 *Encontrados:* {total_count} movimientos\n" \
-                                           f"💰 *Suma Total:* {total_sum}\n\n" \
-                                           f"{c_lines}\n\n" \
-                                           f"🤖 _Filtra y visualiza tu historial en: https://finanzaslima.online_"
-                        elif result.startswith("VACIO|"):
-                            friendly_msg = f"📭 {result.split('|', 1)[1]}"
-                        else:
-                            friendly_msg = f"❌ {result.split('|', 1)[1] if '|' in result else result}"
-                            
-                    elif name == "consultar_tipo_cambio":
-                        if result.startswith("TASA|"):
-                            partes = result.split("|")
-                            moneda_origen = partes[1]
-                            moneda_destino = partes[2]
-                            tasa = partes[3]
-                            t_fecha = partes[4] if len(partes) > 4 else "HOY"
-                            tipo_tc = f"Histórico ({t_fecha})" if t_fecha != "HOY" else "en Tiempo Real"
-                            friendly_msg = f"💱 *Tipo de Cambio {tipo_tc}* 💱\n\n" \
-                                           f"1 {moneda_origen} = {tasa} {moneda_destino}\n\n" \
-                                           f"🤖 _¡Tus transacciones en moneda extranjera se convierten a Soles automáticamente!_"
-                        else:
-                            friendly_msg = f"❌ {result.split('|', 1)[1] if '|' in result else result}"
-                    
-                    if not friendly_msg:
-                        friendly_msg = f"Acción realizada: {result}"
-                        
-                    await guardar_mensaje_historial(uid, "model", friendly_msg)
-                    return friendly_msg
-        
-        # Respuesta normal de texto
-        if response.text:
-            respuesta_texto = response.text
-            await guardar_mensaje_historial(uid, "model", respuesta_texto)
-            return respuesta_texto
+                # Crear la parte de respuesta de función
+                func_response_part = types.Part.from_function_response(
+                    name=name,
+                    response={"result": result or "Operación completada sin valor de retorno."},
+                    id=call_id
+                )
+                tool_parts.append(func_response_part)
+                
+            # Agregar el conjunto de respuestas de herramientas al historial
+            contents.append(types.Content(role="tool", parts=tool_parts))
+            turn += 1
             
-        respuesta_default = "No logré entender el mensaje. Por favor intenta reformular tu pregunta."
+        if final_text:
+            await guardar_mensaje_historial(uid, "model", final_text)
+            return final_text
+            
+        respuesta_default = "No logré procesar el mensaje. Por favor intenta reformular tu pregunta."
         await guardar_mensaje_historial(uid, "model", respuesta_default)
         return respuesta_default
-        
     except Exception as e:
         logger.error(f"Error en el flujo del agente de Gemini (SDK Oficial): {e}")
         respuesta_error = "Lo siento, tuve un problema interno de comunicación con mi cerebro de Gemini. ¿Podrías volver a intentarlo?"
         await guardar_mensaje_historial(uid, "model", respuesta_error)
         return respuesta_error
+
