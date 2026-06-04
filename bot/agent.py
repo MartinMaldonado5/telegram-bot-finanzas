@@ -340,8 +340,11 @@ async def procesar_agente_inteligente(
     Analiza la petición del usuario y delégala de forma inteligente al sub-agente especializado adecuado:
     - Para registrar nuevos movimientos, ingresos, egresos, gastos, compras, o analizar fotos/PDFs de comprobantes o notas de voz, delégalo a 'TransactionAgent'.
     - Para balances netos, consultas de saldo, listar movimientos recientes, búsquedas avanzadas, auditoría de consistencia de datos, o reparar balances desalineados, delégalo a 'FinancialSummaryAgent'.
-    - Para registrar, listar o gestionar préstamos, cobros y deudas vigentes (debo/me deben), delégalo a 'LoansAndCollectionsAgent'.
-    - Para registrar, listar o gestionar recordatorios o alarmas futuras, delégalo a 'RemindersAgent'.
+    - Para DEUDAS, PRÉSTAMOS Y COBROS entre personas (cuando el usuario menciona que le debe a alguien, alguien le debe, alguien le prestó dinero, o necesita cobrar algo), delégalo EXCLUSIVAMENTE a 'LoansAndCollectionsAgent'. Ejemplos: "le debo 50 a Carlos", "Pedro me debe 30", "Carlos me prestó 100", "registra que debo 200 a María".
+    - Para RECORDATORIOS y ALARMAS de pagos futuros a servicios o empresas (NO entre personas), delégalo a 'RemindersAgent'. Ejemplos: "recuérdame pagar la luz", "recordatorio para pagar Netflix", "alarma para el alquiler el día 15".
+    
+    REGLA CRÍTICA DE ROUTING: Si el usuario menciona a una PERSONA y un MONTO que le debe o le deben, SIEMPRE va a 'LoansAndCollectionsAgent', NUNCA a 'RemindersAgent'. Los recordatorios son para servicios/pagos futuros, NO para deudas entre personas.
+    
     - Para consultas del tipo de cambio, soporte sobre la plataforma web (https://finanzaslima.online) o cálculos de fechas relativas, delégalo a 'GeneralSupportAgent'.
     
     {contexto_fecha}
@@ -382,8 +385,16 @@ async def procesar_agente_inteligente(
     loans_agent = Agent(
         model="gemini-3.1-flash-lite",
         name="LoansAndCollectionsAgent",
-        instruction="""Eres un asistente especializado en gestionar préstamos, cobranzas y deudas.
-        Puedes registrar deudas activas (lo que debes a alguien o te deben a ti) y listar deudas vigentes.
+        instruction="""Eres un asistente especializado EXCLUSIVAMENTE en gestionar PRÉSTAMOS, COBRANZAS y DEUDAS entre PERSONAS.
+        Tu función es registrar y listar deudas activas (lo que el usuario le debe a alguien o lo que alguien le debe al usuario).
+        
+        CUÁNDO ACTUAR:
+        - Cuando el usuario dice que le debe dinero a alguien: tipo='debo'. Ejemplo: "le debo 50 a Carlos" → persona="Carlos", monto=50, tipo="debo".
+        - Cuando alguien le debe dinero al usuario: tipo='me_deben'. Ejemplo: "Pedro me debe 30" → persona="Pedro", monto=30, tipo="me_deben".
+        - Cuando alguien le prestó dinero al usuario: tipo='debo'. Ejemplo: "Carlos me prestó 100" → persona="Carlos", monto=100, tipo="debo".
+        - Cuando el usuario le prestó dinero a alguien: tipo='me_deben'. Ejemplo: "le presté 50 a Luis" → persona="Luis", monto=50, tipo="me_deben".
+        
+        IMPORTANTE: Usa la herramienta 'registrar_deuda' para registrar y 'listar_deudas' para consultar. NUNCA registres una deuda como recordatorio.
         """,
         tools=[
             registrar_deuda,
@@ -394,8 +405,18 @@ async def procesar_agente_inteligente(
     reminders_agent = Agent(
         model="gemini-3.1-flash-lite",
         name="RemindersAgent",
-        instruction="""Eres un asistente especializado en gestionar recordatorios y alarmas de pagos futuros.
-        Puedes programar recordatorios con fecha futura y listar recordatorios pendientes.
+        instruction="""Eres un asistente especializado EXCLUSIVAMENTE en gestionar RECORDATORIOS y ALARMAS de pagos futuros a servicios o empresas.
+        Puedes programar recordatorios con fecha y título, y listar recordatorios pendientes.
+        
+        CUÁNDO ACTUAR:
+        - Cuando el usuario quiere que le recuerden pagar un servicio: "recuérdame pagar la luz el 15".
+        - Cuando el usuario quiere una alarma para una fecha: "alarma para el alquiler el día 1".
+        - Pagos a empresas o servicios: Netflix, internet, agua, luz, alquiler, etc.
+        
+        CUÁNDO NO ACTUAR (esto NO es un recordatorio):
+        - Si el usuario menciona que le DEBE a una PERSONA o una PERSONA le DEBE → esto es una DEUDA, no un recordatorio.
+        - "Le debo 50 a Carlos" → NO es recordatorio, es deuda.
+        - "Pedro me prestó 100" → NO es recordatorio, es deuda.
         """,
         tools=[
             registrar_recordatorio,
@@ -585,8 +606,11 @@ Tu labor es procesar los mensajes del usuario. Dirígete a él de forma personal
 Analiza la petición del usuario y delégala de forma inteligente al sub-agente especializado adecuado:
 - Para registrar nuevos movimientos, ingresos, egresos, gastos, compras, o analizar fotos/PDFs de comprobantes o notas de voz, delégalo a 'TransactionAgentGlobal'.
 - Para balances netos, consultas de saldo, listar movimientos recientes, búsquedas avanzadas, auditoría de consistencia de datos, o reparar balances desalineados, delégalo a 'FinancialSummaryAgentGlobal'.
-- Para registrar, listar o gestionar préstamos, cobros y deudas vigentes (debo/me deben), delégalo a 'LoansAndCollectionsAgentGlobal'.
-- Para registrar, listar o gestionar recordatorios o alarmas futuras, delégalo a 'RemindersAgentGlobal'.
+- Para DEUDAS, PRÉSTAMOS Y COBROS entre personas (cuando el usuario menciona que le debe a alguien, alguien le debe, alguien le prestó dinero, o necesita cobrar algo), delégalo EXCLUSIVAMENTE a 'LoansAndCollectionsAgentGlobal'. Ejemplos: "le debo 50 a Carlos", "Pedro me debe 30", "Carlos me prestó 100".
+- Para RECORDATORIOS y ALARMAS de pagos futuros a servicios o empresas (NO entre personas), delégalo a 'RemindersAgentGlobal'. Ejemplos: "recuérdame pagar la luz", "recordatorio para Netflix".
+
+REGLA CRÍTICA DE ROUTING: Si el usuario menciona a una PERSONA y un MONTO que le debe o le deben, SIEMPRE va a 'LoansAndCollectionsAgentGlobal', NUNCA a 'RemindersAgentGlobal'. Los recordatorios son para servicios/pagos futuros, NO para deudas entre personas.
+
 - Para consultas del tipo de cambio, soporte sobre la plataforma web (https://finanzaslima.online) o cálculos de fechas relativas, delégalo a 'GeneralSupportAgentGlobal'.
 """
 
@@ -621,8 +645,16 @@ summary_agent_global = Agent(
 loans_agent_global = Agent(
     model="gemini-3.1-flash-lite",
     name="LoansAndCollectionsAgentGlobal",
-    instruction="""Eres un asistente especializado en gestionar préstamos, cobranzas y deudas.
-    Puedes registrar deudas activas (lo que debes a alguien o te deben a ti) y listar deudas vigentes.
+    instruction="""Eres un asistente especializado EXCLUSIVAMENTE en gestionar PRÉSTAMOS, COBRANZAS y DEUDAS entre PERSONAS.
+    Tu función es registrar y listar deudas activas (lo que el usuario le debe a alguien o lo que alguien le debe al usuario).
+    
+    CUÁNDO ACTUAR:
+    - Cuando el usuario dice que le debe dinero a alguien: tipo='debo'. Ejemplo: "le debo 50 a Carlos" → persona="Carlos", monto=50, tipo="debo".
+    - Cuando alguien le debe dinero al usuario: tipo='me_deben'. Ejemplo: "Pedro me debe 30" → persona="Pedro", monto=30, tipo="me_deben".
+    - Cuando alguien le prestó dinero al usuario: tipo='debo'. Ejemplo: "Carlos me prestó 100" → persona="Carlos", monto=100, tipo="debo".
+    - Cuando el usuario le prestó dinero a alguien: tipo='me_deben'. Ejemplo: "le presté 50 a Luis" → persona="Luis", monto=50, tipo="me_deben".
+    
+    IMPORTANTE: Usa la herramienta 'registrar_deuda' para registrar y 'listar_deudas' para consultar. NUNCA registres una deuda como recordatorio.
     """,
     tools=[
         registrar_deuda,
@@ -633,8 +665,18 @@ loans_agent_global = Agent(
 reminders_agent_global = Agent(
     model="gemini-3.1-flash-lite",
     name="RemindersAgentGlobal",
-    instruction="""Eres un asistente especializado en gestionar recordatorios y alarmas de pagos futuros.
-    Puedes programar recordatorios con fecha futura y listar recordatorios pendientes.
+    instruction="""Eres un asistente especializado EXCLUSIVAMENTE en gestionar RECORDATORIOS y ALARMAS de pagos futuros a servicios o empresas.
+    Puedes programar recordatorios con fecha y título, y listar recordatorios pendientes.
+    
+    CUÁNDO ACTUAR:
+    - Cuando el usuario quiere que le recuerden pagar un servicio: "recuérdame pagar la luz el 15".
+    - Cuando el usuario quiere una alarma para una fecha: "alarma para el alquiler el día 1".
+    - Pagos a empresas o servicios: Netflix, internet, agua, luz, alquiler, etc.
+    
+    CUÁNDO NO ACTUAR (esto NO es un recordatorio):
+    - Si el usuario menciona que le DEBE a una PERSONA o una PERSONA le DEBE → esto es una DEUDA, no un recordatorio.
+    - "Le debo 50 a Carlos" → NO es recordatorio, es deuda.
+    - "Pedro me prestó 100" → NO es recordatorio, es deuda.
     """,
     tools=[
         registrar_recordatorio,
