@@ -27,7 +27,9 @@ from bot.tools import (
     listar_deudas,
     registrar_recordatorio,
     listar_recordatorios,
-    calcular_fecha_relativa
+    calcular_fecha_relativa,
+    guardar_dato_perfil,
+    obtener_datos_perfil
 )
 from google.adk.agents import Agent
 from google.adk.tools import AgentTool
@@ -286,6 +288,68 @@ async def enviar_mensaje_telegram(chat_id: int, texto: str):
     except Exception as e:
         logger.error(f"Error al enviar mensaje a Telegram: {e}")
 
+async def prune_and_summarize_history(uid: str, client: genai.Client):
+    if not db or not client:
+        return
+    try:
+        # 1. Obtener la lista completa de mensajes ordenados por timestamp ascendente
+        docs = db.collection("usuarios").document(uid).collection("chat_history")\
+                 .order_by("timestamp", direction=firestore.Query.ASCENDING).stream()
+        
+        messages = []
+        async for doc in docs:
+            data = doc.to_dict()
+            messages.append({
+                "id": doc.id,
+                "role": data.get("role"),
+                "text": data.get("text"),
+                "ref": doc.reference
+            })
+            
+        # Si hay más de 12 mensajes, resumimos los más antiguos y conservamos los últimos 6
+        if len(messages) > 12:
+            to_summarize = messages[:-6]
+            
+            chat_text = "\n".join([f"{msg['role'].upper()}: {msg['text']}" for msg in to_summarize])
+            
+            resumen_previo = ""
+            doc_res = await db.collection("usuarios").document(uid).collection("memoria").document("resumen").get()
+            if doc_res.exists:
+                resumen_previo = doc_res.to_dict().get("resumen", "")
+                
+            prompt_resumen = f"""Eres un asistente encargado de resumir conversaciones de forma concisa.
+            A continuación se presenta un resumen de las conversaciones anteriores y nuevos mensajes del chat.
+            Genera un resumen unificado, breve y enfocado únicamente en hechos financieros, metas, gastos/ingresos importantes y preferencias del usuario.
+            
+            RESUMEN ANTERIOR:
+            "{resumen_previo}"
+            
+            NUEVOS MENSAJES A RESUMIR:
+            "{chat_text}"
+            
+            Escribe un resumen unificado y conciso de no más de 3 párrafos en español.
+            """
+            
+            res = await asyncio.to_thread(
+                client.models.generate_content,
+                model='gemini-3.1-flash-lite',
+                contents=[prompt_resumen]
+            )
+            nuevo_resumen = res.text.strip()
+            
+            await db.collection("usuarios").document(uid).collection("memoria").document("resumen").set({
+                "resumen": nuevo_resumen,
+                "ultima_actualizacion": obtener_fecha_hora_lima().isoformat()
+            })
+            
+            for msg in to_summarize:
+                await msg["ref"].delete()
+                
+            logger.info(f"Historial podado con éxito para usuario {uid}. {len(to_summarize)} mensajes eliminados y resumen actualizado.")
+    except Exception as e:
+        logger.error(f"Error al podar y resumir historial para usuario {uid}: {e}")
+
+
 async def procesar_agente_inteligente(
     chat_id: int,
     texto_usuario: str,
@@ -298,6 +362,30 @@ async def procesar_agente_inteligente(
 ) -> str:
     t0 = time.time()
     
+    # Obtener hechos del perfil del usuario para personalizar respuestas
+    hechos_perfil = ""
+    try:
+        if db and uid:
+            docs = db.collection("usuarios").document(uid).collection("perfil").stream()
+            facts = []
+            async for doc in docs:
+                data = doc.to_dict()
+                facts.append(f"- {doc.id}: {data.get('valor')}")
+            if facts:
+                hechos_perfil = "\nDATOS DE PERFIL Y HECHOS CONOCIDOS SOBRE EL USUARIO:\n" + "\n".join(facts)
+    except Exception as e:
+        logger.error(f"Error al cargar perfil de usuario para contexto: {e}")
+
+    # Obtener resumen acumulado del chat
+    resumen_conversacion = ""
+    try:
+        if db and uid:
+            doc_res = await db.collection("usuarios").document(uid).collection("memoria").document("resumen").get()
+            if doc_res.exists:
+                resumen_conversacion = f"\nRESUMEN DE CONVERSACIONES ANTERIORES:\n{doc_res.to_dict().get('resumen', '')}\n"
+    except Exception as e:
+        logger.error(f"Error al obtener resumen de conversación: {e}")
+
     # 1. Configurar variables dinámicas de fecha/hora en Lima
     ahora_lima = obtener_fecha_hora_lima()
     fecha_hoy = ahora_lima.strftime("%Y-%m-%d")
@@ -345,9 +433,15 @@ async def procesar_agente_inteligente(
     
     REGLA CRÍTICA DE ROUTING: Si el usuario menciona a una PERSONA y un MONTO que le debe o le deben, SIEMPRE va a 'LoansAndCollectionsAgent', NUNCA a 'RemindersAgent'. Los recordatorios son para servicios/pagos futuros, NO para deudas entre personas.
     
-    - Para consultas del tipo de cambio, soporte sobre la plataforma web (https://finanzaslima.online) o cálculos de fechas relativas, delégalo a 'GeneralSupportAgent'.
+    - Para consultas del tipo de cambio, soporte sobre la plataforma web (https://finanzaslima.online), cálculos de fechas relativas, o GUARDAR/CONSULTAR DATOS DE SU PERFIL y hechos a recordar sobre el usuario, delégalo a 'GeneralSupportAgent'.
+    
+    RESOLUCIÓN DE PRONOMBRES Y CONTEXTO (REGLA MANDATORIA):
+    Antes de invocar o delegar a cualquier sub-agente (como 'TransactionAgent' o 'LoansAndCollectionsAgent'), debes analizar el historial del chat para resolver cualquier pronombre o co-referencia implícita. 
+    Ejemplo: Si el usuario anteriormente dijo "gasté 20 soles en taxi" y en el mensaje actual dice "regístralo", debes derivar la petición a 'TransactionAgent' resolviendo explícitamente todos los parámetros: egreso de 20 soles, categoría Transporte, descripción 'Taxi'. NUNCA delegues comandos vacíos o ambiguos como "regístralo" sin explicar el contenido al sub-agente.
     
     {contexto_fecha}
+    {hechos_perfil}
+    {resumen_conversacion}
     """
 
     # 3. Definir los agentes de ADK
@@ -427,15 +521,18 @@ async def procesar_agente_inteligente(
     support_agent = Agent(
         model="gemini-3.1-flash-lite",
         name="GeneralSupportAgent",
-        instruction=f"""Eres un agente de soporte general y consultas externas.
+        instruction=f"""Eres un agente de soporte general y consultas de preferencias del usuario.
         Proporcionas información sobre la aplicación web interactiva en tiempo real ubicada en: https://finanzaslima.online (explicando que allí pueden ver sus gráficos interactivos de gastos e ingresos, historial completo y generar el código de 6 dígitos para vincular con Telegram).
-        También resuelves consultas sobre el tipo de cambio de divisas (dólar o euro a PEN) y calculas fechas relativas exactas a formato AAAA-MM-DD.
+        También resuelves consultas sobre el tipo de cambio de divisas (dólar o euro a PEN), calculas fechas relativas exactas a formato AAAA-MM-DD.
+        Además, eres responsable de la memoria y perfil del usuario: puedes guardar sus preferencias, gustos o datos importantes usando 'guardar_dato_perfil' y listar lo que sabes de él usando 'obtener_datos_perfil'.
         
         {contexto_fecha}
         """,
         tools=[
             calcular_fecha_relativa,
-            consultar_tipo_cambio
+            consultar_tipo_cambio,
+            guardar_dato_perfil,
+            obtener_datos_perfil
         ]
     )
 
@@ -590,6 +687,8 @@ async def procesar_agente_inteligente(
     # 11. Retornar la respuesta final limpia
     if final_text:
         await guardar_mensaje_historial(uid, "model", final_text)
+        # Podar historial y resumir asíncronamente en segundo plano
+        asyncio.create_task(prune_and_summarize_history(uid, gemini_client))
         return final_text
         
     respuesta_default = "No logré procesar el mensaje. Por favor intenta reformular tu pregunta."
@@ -687,13 +786,16 @@ reminders_agent_global = Agent(
 support_agent_global = Agent(
     model="gemini-3.1-flash-lite",
     name="GeneralSupportAgentGlobal",
-    instruction="""Eres un agente de soporte general y consultas externas.
+    instruction="""Eres un agente de soporte general y consultas de preferencias del usuario.
     Proporcionas información sobre la aplicación web interactiva en tiempo real ubicada en: https://finanzaslima.online (explicando que allí pueden ver sus gráficos interactivos de gastos e ingresos, historial completo y generar el código de 6 dígitos para vincular con Telegram).
-    También resuelves consultas sobre el tipo de cambio de divisas (dólar o euro a PEN) y calculas fechas relativas exactas a formato AAAA-MM-DD.
+    También resuelves consultas sobre el tipo de cambio de divisas (dólar o euro a PEN), calculas fechas relativas exactas a formato AAAA-MM-DD.
+    Además, eres responsable de la memoria y perfil del usuario: puedes guardar sus preferencias, gustos o datos importantes usando 'guardar_dato_perfil' y listar lo que sabes de él usando 'obtener_datos_perfil'.
     """,
     tools=[
         calcular_fecha_relativa,
-        consultar_tipo_cambio
+        consultar_tipo_cambio,
+        guardar_dato_perfil,
+        obtener_datos_perfil
     ]
 )
 

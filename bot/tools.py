@@ -602,3 +602,56 @@ async def calcular_fecha_relativa(
         return f"FECHA|{dt.strftime('%Y-%m-%d')}"
     except Exception as e:
         return f"ERROR|No se pudo calcular la fecha: {e}"
+
+
+async def guardar_dato_perfil(
+    tool_context: ToolContext,
+    clave: str,
+    valor: str
+) -> str:
+    """
+    Guarda o actualiza una preferencia, hecho o dato importante sobre el perfil o gustos del usuario en su memoria.
+
+    Args:
+        clave: La clave identificadora del dato en minúsculas y sin espacios (ej. 'comida_favorita', 'meta_ahorro', 'esposa').
+        valor: La información a recordar sobre el usuario.
+    """
+    uid = obtener_uid_contexto(tool_context)
+    if not uid:
+        return "Error: Sesión de usuario no inicializada (falta uid)."
+
+    try:
+        clave_clean = clave.strip().lower().replace(" ", "_")
+        ref = db.collection("usuarios").document(uid).collection("perfil").document(clave_clean)
+        await ref.set({
+            "valor": valor.strip(),
+            "fecha_registro": obtener_fecha_hora_lima().isoformat()
+        })
+        return f"Éxito: Recordaré que '{clave_clean}' es '{valor.strip()}'."
+    except Exception as e:
+        return f"Error al guardar dato en perfil: {e}"
+
+
+async def obtener_datos_perfil(
+    tool_context: ToolContext
+) -> str:
+    """
+    Recupera y lista todos los hechos, datos y preferencias guardados en el perfil de memoria del usuario.
+    """
+    uid = obtener_uid_contexto(tool_context)
+    if not uid:
+        return "Error: Sesión de usuario no inicializada (falta uid)."
+
+    try:
+        docs = db.collection("usuarios").document(uid).collection("perfil").stream()
+        lines = []
+        async for doc in docs:
+            data = doc.to_dict()
+            lines.append(f"- {doc.id}: {data.get('valor')}")
+        
+        if not lines:
+            return "No hay preferencias o hechos registrados sobre el usuario en su perfil."
+        return "Hechos y Preferencias del Usuario:\n" + "\n".join(lines)
+    except Exception as e:
+        return f"Error al obtener datos de perfil: {e}"
+
