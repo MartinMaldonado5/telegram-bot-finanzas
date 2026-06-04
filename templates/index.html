@@ -754,11 +754,7 @@
     </style>
 </head>
 <body>
-    <!-- Cargando Estado -->
-    <div id="loading-overlay">
-        <div class="spinner-ring"></div>
-        <p style="margin-top: 1.5rem; color: var(--text-muted); font-weight: 500; font-size: 0.95rem; letter-spacing: 0.5px;">Conexión Segura Firebase...</p>
-    </div>
+
 
     <!-- Notificaciones flotantes -->
     <div id="toast-container"></div>
@@ -1191,6 +1187,7 @@
         let isFirstSyncRun = true;
         let isFirstDeudasSyncRun = true;
         let isFirstRecordatoriosSyncRun = true;
+        const pageLoadTime = Date.now();
         
         let todasLasTransacciones = [];
         let barChart = null;
@@ -1557,10 +1554,13 @@
 
                 if (nuevasTransacciones.length > 0) {
                     nuevasTransacciones.forEach((t) => {
-                        const sign = t.tipo === "ingreso" ? "+" : "-";
-                        const amountStr = t.monto.toFixed(2);
-                        const desc = t.descripcion ? ` (${t.descripcion})` : "";
-                        showToast(`🤖 ¡Telegram detectado! Movimiento de ${t.categoria}: ${sign} S/. ${amountStr}${desc}`, "success");
+                        const regTime = t.fecha_registro ? new Date(t.fecha_registro).getTime() : 0;
+                        if (regTime > pageLoadTime) {
+                            const sign = t.tipo === "ingreso" ? "+" : "-";
+                            const amountStr = t.monto.toFixed(2);
+                            const desc = t.descripcion ? ` (${t.descripcion})` : "";
+                            showToast(`🤖 ¡Telegram detectado! Movimiento de ${t.categoria}: ${sign} S/. ${amountStr}${desc}`, "success");
+                        }
                     });
                 }
             }, (error) => {
@@ -1605,6 +1605,7 @@
                     loginScreen.classList.add("hidden");
                     appScreen.style.display = "block";
                     setTimeout(() => appScreen.classList.add("visible"), 50);
+                    if (loadingOverlay) loadingOverlay.style.display = "none";
 
                             iniciarRealtimeSincronizacion(user.uid);
                     iniciarDeudasRealtime(user.uid);
@@ -2200,8 +2201,11 @@
 
                 if (nuevasDeudas.length > 0) {
                     nuevasDeudas.forEach(d => {
-                        const label = d.tipo === "debo" ? "Nueva deuda con" : "Nueva cuenta por cobrar de";
-                        showToast(`🤖 ¡Telegram detectado! ${label} ${d.persona}: S/. ${d.monto.toFixed(2)}`, "success");
+                        const regTime = d.fecha_registro ? new Date(d.fecha_registro).getTime() : 0;
+                        if (regTime > pageLoadTime) {
+                            const label = d.tipo === "debo" ? "Nueva deuda con" : "Nueva cuenta por cobrar de";
+                            showToast(`🤖 ¡Telegram detectado! ${label} ${d.persona}: S/. ${d.monto.toFixed(2)}`, "success");
+                        }
                     });
                 }
             });
@@ -2333,7 +2337,10 @@
 
                 if (nuevosRecordatorios.length > 0) {
                     nuevosRecordatorios.forEach(r => {
-                        showToast(`🤖 ¡Telegram detectado! Nuevo recordatorio: ${r.titulo} para el ${r.fecha}`, "success");
+                        const regTime = r.fecha_registro ? new Date(r.fecha_registro).getTime() : 0;
+                        if (regTime > pageLoadTime) {
+                            showToast(`🤖 ¡Telegram detectado! Nuevo recordatorio: ${r.titulo} para el ${r.fecha}`, "success");
+                        }
                     });
                 }
             });
