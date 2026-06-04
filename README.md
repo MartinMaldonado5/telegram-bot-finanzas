@@ -1,74 +1,108 @@
 # 📊 Control de Finanzas Inteligente (Telegram Bot + Web App)
 
-Un sistema moderno, premium y ultra-rápido para la gestión de finanzas personales. Integra un **Bot de Telegram asistido por Inteligencia Artificial (Gemini 1.5/3.1)** con soporte para notas de voz y un **Panel Web Interactivo en Tiempo Real** conectado a Google Cloud Firestore.
+Un sistema moderno, premium y ultra-rápido para la gestión de finanzas personales. Integra un **Bot de Telegram orquestado por una Arquitectura Multi-Agente de IA (Google ADK + Gemini 3.1 Flash-Lite)** con soporte multimodal (texto, voz, fotos y PDFs) y un **Panel Web Interactivo en Tiempo Real** conectado a Google Cloud Firestore vía WebSockets.
 
 ---
 
-## 🚀 Arquitectura General y Flujo de Datos
+## 🚀 Arquitectura General y Flujo de Datos (Google ADK Multi-Agente)
 
-El sistema está diseñado bajo principios de alto rendimiento, escalabilidad y procesamiento asíncrono en Google Cloud Platform (GCP).
+El sistema está diseñado bajo principios de alto rendimiento, escalabilidad y procesamiento asíncrono en Google Cloud Platform (GCP), utilizando **Google Agent Development Kit (ADK)** para orquestar una jerarquía de agentes de IA especializados.
 
 ```
-[Usuario] ────(Mensaje/Audio)───► [Telegram Bot]
-                                      │
-                                      ▼
-[Cloud Run Webhook] ◄──(HTTPS)─── [Telegram Servers]
+[Usuario] ────(Texto/Audio/Foto/PDF)───► [Telegram Bot]
+                                              │
+                                              ▼
+[Cloud Run Webhook] ◄────(HTTPS)──── [Telegram Servers]
         │
-        ├──► Envia inmediato "typing..." a Telegram (Feedback en <10ms)
+        ├──► Envía inmediato "typing..." a Telegram (Feedback en <10ms)
         └──► Publica evento en [Google Cloud Pub/Sub]
-                                      │
-                                      ▼ (Push Subscription)
-                         [Cloud Run Worker] (Procesa en segundo plano)
-                                      │
-                                      ├──► Carga historial desde [Firestore]
-                                      ├──► (Si es audio) Convierte voz a texto con [Cloud Speech-to-Text]
-                                      ├──► Razona intención/herramienta con [Gemini API] (Single-path)
-                                      │
-                                      ├──► [Firestore DB] (Ejecuta herramientas óptimas)
-                                      │       ├── Registrar Transacción
-                                      │       ├── Consultar Balance
-                                      │       ├── Historial Reciente
-                                      │       └── Consultas Inteligentes Especializadas
-                                      │
-                                      ├──► Formatea respuesta instantánea (Bypass de 2da llamada)
-                                      ▼
-                             [Telegram Servers] ◄─── (Envía respuesta formateada)
+                                              │
+                                              ▼ (Push Subscription Segura)
+                             [Cloud Run Worker] (Procesa en segundo plano)
+                                              │
+                                              ├──► Carga historial desde [Firestore]
+                                              ├──► Inicializa ADK Runner con sesión en memoria
+                                              │
+                    ┌─────────────────────────┼─────────────────────────┐
+                    │     CoordinatorAgent (Orquestador Principal)      │
+                    │     Evalúa intención y delega al sub-agente      │
+                    │                 especializado                     │
+                    └────────────────────┬────────────────────────────-─┘
+                                         │
+              ┌──────────┬───────────┬───┴────┬──────────────┐
+              ▼          ▼           ▼        ▼              ▼
+     [Transaction] [Financial]  [Loans&]  [Reminders] [General
+       Agent       Summary     Collections  Agent     Support
+                    Agent       Agent                  Agent]
+              │          │           │        │              │
+              └──────────┴───────────┴────┬───┴──────────────┘
+                                          ▼
+                                   [Firestore DB]
+                                          │
+              ┌───────────────────────────┤
+              ▼                           ▼
+     [Agente Crítico]            [Panel Web Reactivo]
+     (Auditoría de               (onSnapshot / WebSockets)
+      Calidad)                    Actualización instantánea
+              │
+              ▼
+     [Telegram Servers] ◄─── Respuesta final formateada (Markdown + Emojis)
 ```
 
 ---
 
-## 🛠️ Mejoras y Optimizaciones Clave Realizadas
+## 🤖 Arquitectura Multi-Agente (6 Sub-Agentes + Auditor)
 
-### 1. ⚡ Respuestas en Segundos (~90% de Reducción en Latencia)
-*   **Antes**: El bot tardaba entre 30 y 60 segundos por mensaje debido a la arquitectura síncrona, cold starts frecuentes de Cloud Run, y una doble llamada redundante a Gemini (una para entender la herramienta y otra para redactar la respuesta bonita).
-*   **Ahora (3-5 segundos)**:
-    *   **Procesamiento Asíncrono con Pub/Sub**: El webhook de Telegram recibe el mensaje, envía la acción `typing...` al usuario en menos de 10ms, publica el evento en Pub/Sub y responde con `200 OK` de inmediato. Esto evita timeouts y reintentos infinitos de Telegram.
-    *   **Bypass de Segunda Llamada (Templates Instantáneos)**: Eliminamos la segunda llamada a Gemini. Una vez que la herramienta de Firestore se ejecuta, el backend formatea la respuesta en un template premium enriquecido con Markdown y emojis directamente, ahorrando de 3 a 5 segundos de latencia de red.
-    *   **Min-Instances=1**: Configurado en Cloud Run para mantener el contenedor tibio y eliminar por completo la demora por *cold start*.
+| Agente | Responsabilidad | Herramientas |
+|--------|-----------------|-------------|
+| **CoordinatorAgent** | Orquestador principal. Analiza la intención del usuario y delega al sub-agente especializado. | Todos los sub-agentes como `AgentTool` |
+| **TransactionAgent** | Registrar ingresos y egresos. Procesar fotos de boletas, PDFs y notas de voz. | `registrar_transaccion` |
+| **FinancialSummaryAgent** | Balance neto, historial, búsquedas avanzadas, desgloses y auditoría de datos. | `consultar_balance_actual`, `listar_movimientos_recientes`, `buscar_transaccion_extrema`, `buscar_transacciones_por_categoria`, `obtener_resumen_por_categorias`, `ejecutar_consulta_financiera`, `verificar_consistencia_datos`, `reparar_balances_desalineados` |
+| **LoansAndCollectionsAgent** | Registrar y consultar préstamos, cobros y deudas activas (debo / me deben). | `registrar_deuda`, `listar_deudas` |
+| **RemindersAgent** | Registrar y consultar recordatorios y alarmas de pagos futuros. | `registrar_recordatorio`, `listar_recordatorios` |
+| **GeneralSupportAgent** | Tipo de cambio, cálculos de fechas relativas y soporte de la plataforma web. | `calcular_fecha_relativa`, `consultar_tipo_cambio` |
+| **Agente Crítico** | Audita la respuesta final antes de entregarla. Si detecta omisiones, solicita corrección automática. | Gemini directo (JSON) |
 
-### 2. 🧠 Nuevas Herramientas Inteligentes (Filtros Finos en Firestore)
-En lugar de traer todo el historial de movimientos y forzar a Gemini a procesarlo:
-*   `buscar_transaccion_extrema`: Encuentra el mayor ingreso, el gasto más alto, o la transacción más pequeña aplicando filtros directamente a nivel de base de datos.
-*   `buscar_transacciones_por_categoria`: Obtiene transacciones específicas asociadas a categorías fijas (ej. *Comida, Transporte, Sueldo, Hogar, Entretenimiento, Otros*).
-*   `obtener_resumen_por_categorias`: Retorna un desglose ordenado y consolidado de los egresos y de los ingresos acumulados por cada categoría.
+---
 
-### 3. 🛡️ Resiliencia ante Errores de Formato en Telegram
-*   Implementamos un sistema de **Fallback Automático** en la entrega de mensajes: si Gemini genera texto enriquecido con caracteres especiales que rompen las directrices de parseo de `MarkdownV2` de Telegram (causando un error 400 Bad Request), el sistema captura el error y reenvía el mensaje de inmediato sin formato para asegurar que el usuario **nunca** experimente silencio por parte del bot.
+## 🛠️ Mejoras y Optimizaciones Clave
 
-### 4. 🚀 Arquitectura Robusta, Firestore O(1) y Seguridad Avanzada
-*   **Agregación Incremental O(1) en Firestore (Lectura Instantánea)**: Migramos el cálculo del balance general y los resúmenes categóricos desde consultas pesadas de streaming $O(N)$ a consultas optimizadas en $O(1)$. Los totales globales y los desgloses por categoría se actualizan de forma incremental en caliente utilizando `firestore.Increment` en el documento consolidado `/usuarios/{uid}/resumen/general`. Incluye inicialización en caliente (*auto-healing*) y migración transparente para bases de datos existentes.
-*   **Seguridad del Webhook (Header `X-Webhook-Secret`)**: Fortalecimos el endpoint del worker de Telegram migrando el token de seguridad desde la ruta de la URL (que suele filtrarse en logs corporativos e infraestructura de proxies) a cabeceras HTTP a través de `X-Webhook-Secret`. Se mantiene compatibilidad transitoria con el endpoint legado para evitar interrupciones de despliegue.
-*   **Robustez de Desarrollo Local (Fallback en Webhook)**: Si el encolado en Pub/Sub falla o no está disponible (caso común en desarrollo local), el webhook `/telegram-webhook` redirige el procesamiento asíncronamente en segundo plano local mediante `BackgroundTasks` de FastAPI. Esto permite pruebas rápidas sin dependencias obligatorias de GCP Pub/Sub.
-*   **Limpieza de Contenedor y Dependencias Muertas**: Eliminamos empaquetamiento y dependencias innecesarias de FFmpeg del `Dockerfile` y librerías clientes de audio (`google-cloud-speech`) en `requirements.txt` y `main.py`, reduciendo en ~200MB el tamaño de la imagen Docker en Artifact Registry y minimizando la superficie de ataque del contenedor.
+### 1. ⚡ Respuestas en 3-5 Segundos (~90% de Reducción en Latencia)
+*   **Procesamiento Asíncrono con Pub/Sub**: El webhook recibe el mensaje, envía `typing...` al usuario en <10ms, publica en Pub/Sub y responde `200 OK` de inmediato.
+*   **Min-Instances=1**: Cloud Run mantiene un contenedor caliente eliminando cold starts.
+*   **Fallback Local**: Si Pub/Sub no está disponible (desarrollo local), el webhook redirige el procesamiento vía `BackgroundTasks` de FastAPI.
+
+### 2. 🧠 Procesamiento Multimodal Nativo
+*   **Fotos de boletas/tickets**: Gemini 3.1 Flash-Lite analiza la imagen, extrae comercio, fecha, monto y categoría, y registra la transacción autónomamente.
+*   **Notas de voz**: Transcripción nativa sin dependencias externas (FFmpeg eliminado).
+*   **PDFs de comprobantes**: Lectura directa de documentos PDF con OCR inteligente.
+
+### 3. 🔄 Sincronización en Tiempo Real (WebSockets)
+*   **Transacciones, Deudas y Recordatorios**: El panel web se actualiza instantáneamente vía `onSnapshot` de Firestore cuando se registran movimientos desde Telegram.
+*   **Notificaciones Flotantes (Toasts)**: Alertas premium en el dashboard cuando se detectan cambios desde Telegram.
+
+### 4. 💰 Conversión de Monedas (Tiempo Real e Histórico)
+*   **En Tiempo Real**: API de `open.er-api.com` para tasas del día.
+*   **Histórico**: API oficial del Banco Central de Reserva del Perú (BCRP) con fallback a Frankfurter.
+*   **Fallback Estático**: Tasas locales de respaldo ante caída de APIs externas.
+
+### 5. 🛡️ Resiliencia y Seguridad
+*   **Agregación Incremental O(1)**: Balance consolidado en `/resumen/general` con `firestore.Increment`.
+*   **Cabecera `X-Webhook-Secret`**: Token SHA-256 en headers HTTP para proteger el worker.
+*   **Fallback de Markdown**: Re-envío automático sin formato si Telegram rechaza el Markdown.
+*   **Auto-Healing**: Migración en caliente del documento consolidado para usuarios preexistentes.
 
 ---
 
 ## 💻 Panel Web en Tiempo Real
 
 La interfaz web ofrece una experiencia premium e interactiva:
-*   **Visualización Dinámica**: Gráficos interactivos y listas actualizadas al instante conforme registras movimientos desde Telegram.
+*   **Sincronización Reactiva**: Gráficos y listas actualizados instantáneamente vía WebSockets (`onSnapshot`).
+*   **Escáner de Recibos con IA**: Sube fotos de boletas con drag-and-drop para registro automático.
+*   **Búsqueda Avanzada RAG**: Filtros multivariables por fecha, monto, categoría y tipo.
+*   **Gestión de Deudas y Recordatorios**: Secciones dedicadas con actualización en tiempo real.
 *   **Seguridad**: Autenticación integrada a través de **Firebase Auth (Google Login)**.
-*   **Avanzado**: Estilizado con CSS vanilla moderno aplicando gradientes sofisticados, microanimaciones de carga, interactividad viva y diseño totalmente adaptativo a dispositivos móviles.
+*   **Diseño Premium**: CSS moderno con gradientes, glassmorphism, micro-animaciones y responsive.
 
 ---
 
@@ -82,46 +116,59 @@ La interfaz web ofrece una experiencia premium e interactiva:
 
 ---
 
-### Pasos para el Despliegue en GCP (Cloud Run)
+### Pasos para el Despliegue
 
-#### 1. Clonar el repositorio e instalar dependencias locales
+#### 1. Clonar el repositorio e instalar dependencias
 ```bash
-git clone <URL_DE_TU_REPOSITORIO>
-cd proyectoGCP1
+git clone https://github.com/MartinMaldo592/control-finanzas-inteligente.git
+cd control-finanzas-inteligente
 pip install -r requirements.txt
 ```
 
-#### 2. Configurar las Variables de Entorno
-Crea un archivo `.env` en la raíz del proyecto para desarrollo local o añade las siguientes variables en la sección de configuración de tu servicio en **Google Cloud Run**:
+#### 2. Configurar Variables de Entorno
+Crea un archivo `.env` en la raíz del proyecto:
 
 ```env
 GEMINI_API_KEY=tu_clave_api_de_gemini
 TELEGRAM_BOT_TOKEN=tu_token_de_bot_telegram
-# Las credenciales de Firebase se inyectan automáticamente en GCP si el servicio tiene el rol de Service Account adecuado
 ```
 
 > [!IMPORTANT]
-> Nunca comités ni subas el archivo `.env` o credenciales privadas a repositorios públicos de GitHub. El archivo `.gitignore` ya está preconfigurado para evitar esto.
+> Nunca comités ni subas el archivo `.env` a repositorios públicos. El archivo `.gitignore` ya está preconfigurado para evitar esto.
 
-#### 3. Despliegue en Cloud Run
-Ejecuta el siguiente comando para compilar e implementar el backend a producción:
+#### 3. Pruebas Locales con ADK Web
+```bash
+adk web
+```
+Abre `http://127.0.0.1:8000/dev-ui/` para interactuar con los agentes en la interfaz de desarrollo de ADK.
 
+#### 4. Despliegue en Cloud Run
 ```bash
 gcloud run deploy control-finanzas \
   --source . \
   --region us-east1 \
-  --project tu-proyecto-gcp-id \
   --min-instances=1 \
   --no-cpu-throttling \
   --allow-unauthenticated
 ```
 
-#### 4. Configurar el Webhook de Telegram
-Una vez desplegado en Cloud Run, obtendrás una URL de servicio (ej. `https://control-finanzas-xxxxx.run.app`). Configura el webhook de tu bot apuntando a esa dirección usando `curl` o tu navegador:
-
+#### 5. Configurar el Webhook de Telegram
 ```bash
-curl -X POST "https://api.telegram.org/bot<TU_TELEGRAM_BOT_TOKEN>/setWebhook?url=https://control-finanzas-xxxxx.run.app/telegram-webhook"
+curl -X POST "https://api.telegram.org/bot<TU_TELEGRAM_BOT_TOKEN>/setWebhook?url=https://<TU_URL_CLOUD_RUN>/telegram-webhook"
 ```
+
+---
+
+## 📚 Documentación Completa
+
+| Documento | Descripción |
+|-----------|-------------|
+| [Arquitectura](docs/architecture.md) | Diagrama de flujo, componentes y optimizaciones premium |
+| [Base de Datos](docs/database.md) | Modelo de datos, colecciones, índices y reglas de seguridad |
+| [Tecnologías](docs/technologies.md) | Stack tecnológico completo (ADK, Gemini, Firestore, etc.) |
+| [Guía de Uso](docs/usage.md) | Guía de interacción con el bot y el panel web |
+| [Despliegue](docs/deployment.md) | Guía paso a paso para producción en GCP |
+| [Roadmap](docs/roadmap.md) | Plan de mejoras futuras |
 
 ---
 

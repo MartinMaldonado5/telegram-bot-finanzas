@@ -73,12 +73,13 @@ sequenceDiagram
 *   **Ahora**: Se eliminó por completo el sondeo HTTP del cliente. Se implementó una **conexión dúplex nativa por WebSockets** utilizando el SDK Web de Firebase (`onSnapshot`). Cuando se registra una transacción (ya sea desde el Bot de Telegram o la Web), Firestore propaga el cambio instantáneamente en milisegundos. El navegador realiza los cálculos de agregación (ingresos, egresos, balance neto) y muestra notificaciones flotantes premium (*toasts*) sin recargar ni realizar peticiones HTTP adicionales.
 
 ### E. Procesamiento Multimodal y Orquestación Multi-Agente (Google ADK)
-*   **Orquestador Principal (`CoordinatorAgent`)**: Evalúa la consulta del usuario y la delega dinámicamente a uno de los 4 sub-agentes especialistas según corresponda. Esto aísla las responsabilidades del LLM y reduce los fallos de contexto.
+*   **Orquestador Principal (`CoordinatorAgent`)**: Evalúa la consulta del usuario y la delega dinámicamente a uno de los 5 sub-agentes especialistas según corresponda. Esto aísla las responsabilidades del LLM y reduce los fallos de contexto.
 *   **Sub-Agentes Especializados**:
     1.  `TransactionAgent`: Gestiona transacciones financieras, carga de fotos/PDFs (OCR con Gemini) y notas de voz.
     2.  `FinancialSummaryAgent`: Gestiona reportes, filtros avanzados, saldo neto y herramientas de consistencia de base de datos.
-    3.  `DebtsAndRemindersAgent`: Registra y lista deudas (debo / me deben) y recordatorios de pago futuros.
-    4.  `GeneralSupportAgent`: Resuelve dudas del sistema, calcula fechas relativas y consulta tipo de cambio.
+    3.  `LoansAndCollectionsAgent`: Registra y lista deudas activas, préstamos y cobros vigentes (debo / me deben).
+    4.  `RemindersAgent`: Registra, lista y gestiona recordatorios de pagos y alarmas futuras.
+    5.  `GeneralSupportAgent`: Resuelve dudas del sistema, calcula fechas relativas y consulta tipo de cambio.
 *   **Procesamiento de Audio y OCR**: Se aprovecha la capacidad multimodal nativa de **Gemini 3.1 Flash-Lite** a través del SDK Oficial `google-genai` (`genai.Client`) pasando los bytes del archivo directamente como un `Part` al Runner de ADK. Esto elimina la necesidad de dependencias locales pesadas (como FFmpeg) y reduce el tamaño de la imagen Docker en ~200MB.
 *   **Agente Crítico (Auditoría en Calidad)**: Antes de entregar la respuesta al usuario, el `CoordinatorAgent` la deriva a un **Agente Crítico de Auditoría**. Éste evalúa la respuesta propuesta mediante un JSON estructurado y, si detecta omisiones, solicita correcciones inmediatas a los subagentes ejecutores antes de retornar el mensaje definitivo a Telegram.
 

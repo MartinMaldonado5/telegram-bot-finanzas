@@ -340,7 +340,8 @@ async def procesar_agente_inteligente(
     Analiza la petición del usuario y delégala de forma inteligente al sub-agente especializado adecuado:
     - Para registrar nuevos movimientos, ingresos, egresos, gastos, compras, o analizar fotos/PDFs de comprobantes o notas de voz, delégalo a 'TransactionAgent'.
     - Para balances netos, consultas de saldo, listar movimientos recientes, búsquedas avanzadas, auditoría de consistencia de datos, o reparar balances desalineados, delégalo a 'FinancialSummaryAgent'.
-    - Para registrar o listar deudas vigentes (debo/me deben) o recordatorios futuros, delégalo a 'DebtsAndRemindersAgent'.
+    - Para registrar, listar o gestionar préstamos, cobros y deudas vigentes (debo/me deben), delégalo a 'LoansAndCollectionsAgent'.
+    - Para registrar, listar o gestionar recordatorios o alarmas futuras, delégalo a 'RemindersAgent'.
     - Para consultas del tipo de cambio, soporte sobre la plataforma web (https://finanzaslima.online) o cálculos de fechas relativas, delégalo a 'GeneralSupportAgent'.
     
     {contexto_fecha}
@@ -378,16 +379,25 @@ async def procesar_agente_inteligente(
         ]
     )
     
-    debts_agent = Agent(
+    loans_agent = Agent(
         model="gemini-3.1-flash-lite",
-        name="DebtsAndRemindersAgent",
-        instruction="""Eres un asistente especializado en gestionar deudas y recordatorios.
-        Puedes registrar deudas activas (lo que debes a alguien o te deben a ti), listar deudas vigentes,
-        y programar recordatorios con fecha futura o listar recordatorios pendientes.
+        name="LoansAndCollectionsAgent",
+        instruction="""Eres un asistente especializado en gestionar préstamos, cobranzas y deudas.
+        Puedes registrar deudas activas (lo que debes a alguien o te deben a ti) y listar deudas vigentes.
         """,
         tools=[
             registrar_deuda,
-            listar_deudas,
+            listar_deudas
+        ]
+    )
+    
+    reminders_agent = Agent(
+        model="gemini-3.1-flash-lite",
+        name="RemindersAgent",
+        instruction="""Eres un asistente especializado en gestionar recordatorios y alarmas de pagos futuros.
+        Puedes programar recordatorios con fecha futura y listar recordatorios pendientes.
+        """,
+        tools=[
             registrar_recordatorio,
             listar_recordatorios
         ]
@@ -411,7 +421,8 @@ async def procesar_agente_inteligente(
     # 4. Envolver Sub-Agentes como herramientas (AgentTools)
     transaction_tool = AgentTool(agent=transaction_agent)
     summary_tool = AgentTool(agent=summary_agent)
-    debts_tool = AgentTool(agent=debts_agent)
+    loans_tool = AgentTool(agent=loans_agent)
+    reminders_tool = AgentTool(agent=reminders_agent)
     support_tool = AgentTool(agent=support_agent)
 
     # 5. Configurar el Orquestador (Coordinator)
@@ -419,7 +430,7 @@ async def procesar_agente_inteligente(
         model="gemini-3.1-flash-lite",
         name="CoordinatorAgent",
         instruction=instruction_coordinator,
-        tools=[transaction_tool, summary_tool, debts_tool, support_tool]
+        tools=[transaction_tool, summary_tool, loans_tool, reminders_tool, support_tool]
     )
 
     # 6. Inicializar servicio de sesión en memoria y Runner de ADK
@@ -574,7 +585,8 @@ Tu labor es procesar los mensajes del usuario. Dirígete a él de forma personal
 Analiza la petición del usuario y delégala de forma inteligente al sub-agente especializado adecuado:
 - Para registrar nuevos movimientos, ingresos, egresos, gastos, compras, o analizar fotos/PDFs de comprobantes o notas de voz, delégalo a 'TransactionAgentGlobal'.
 - Para balances netos, consultas de saldo, listar movimientos recientes, búsquedas avanzadas, auditoría de consistencia de datos, o reparar balances desalineados, delégalo a 'FinancialSummaryAgentGlobal'.
-- Para registrar o listar deudas vigentes (debo/me deben) o recordatorios futuros, delégalo a 'DebtsAndRemindersAgentGlobal'.
+- Para registrar, listar o gestionar préstamos, cobros y deudas vigentes (debo/me deben), delégalo a 'LoansAndCollectionsAgentGlobal'.
+- Para registrar, listar o gestionar recordatorios o alarmas futuras, delégalo a 'RemindersAgentGlobal'.
 - Para consultas del tipo de cambio, soporte sobre la plataforma web (https://finanzaslima.online) o cálculos de fechas relativas, delégalo a 'GeneralSupportAgentGlobal'.
 """
 
@@ -606,16 +618,25 @@ summary_agent_global = Agent(
     ]
 )
 
-debts_agent_global = Agent(
+loans_agent_global = Agent(
     model="gemini-3.1-flash-lite",
-    name="DebtsAndRemindersAgentGlobal",
-    instruction="""Eres un asistente especializado en gestionar deudas y recordatorios.
-    Puedes registrar deudas activas (lo que debes a alguien o te deben a ti), listar deudas vigentes,
-    y programar recordatorios con fecha futura o listar recordatorios pendientes.
+    name="LoansAndCollectionsAgentGlobal",
+    instruction="""Eres un asistente especializado en gestionar préstamos, cobranzas y deudas.
+    Puedes registrar deudas activas (lo que debes a alguien o te deben a ti) y listar deudas vigentes.
     """,
     tools=[
         registrar_deuda,
-        listar_deudas,
+        listar_deudas
+    ]
+)
+
+reminders_agent_global = Agent(
+    model="gemini-3.1-flash-lite",
+    name="RemindersAgentGlobal",
+    instruction="""Eres un asistente especializado en gestionar recordatorios y alarmas de pagos futuros.
+    Puedes programar recordatorios con fecha futura y listar recordatorios pendientes.
+    """,
+    tools=[
         registrar_recordatorio,
         listar_recordatorios
     ]
@@ -636,12 +657,13 @@ support_agent_global = Agent(
 
 transaction_tool_global = AgentTool(agent=transaction_agent_global)
 summary_tool_global = AgentTool(agent=summary_agent_global)
-debts_tool_global = AgentTool(agent=debts_agent_global)
+loans_tool_global = AgentTool(agent=loans_agent_global)
+reminders_tool_global = AgentTool(agent=reminders_agent_global)
 support_tool_global = AgentTool(agent=support_agent_global)
 
 root_agent = Agent(
     model="gemini-3.1-flash-lite",
     name="CoordinatorAgent",
     instruction=instruction_coordinator_global,
-    tools=[transaction_tool_global, summary_tool_global, debts_tool_global, support_tool_global]
+    tools=[transaction_tool_global, summary_tool_global, loans_tool_global, reminders_tool_global, support_tool_global]
 )

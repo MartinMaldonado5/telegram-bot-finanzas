@@ -1183,8 +1183,14 @@
         window.userToken = null;
         let editTransactionId = null;
         let unsubscribeRealtime = null;
+        let unsubscribeDeudasRealtime = null;
+        let unsubscribeRecordatoriosRealtime = null;
         const transaccionesConocidas = new Set();
+        const deudasConocidas = new Set();
+        const recordatoriosConocidos = new Set();
         let isFirstSyncRun = true;
+        let isFirstDeudasSyncRun = true;
+        let isFirstRecordatoriosSyncRun = true;
         
         let todasLasTransacciones = [];
         let barChart = null;
@@ -1600,9 +1606,9 @@
                     appScreen.style.display = "block";
                     setTimeout(() => appScreen.classList.add("visible"), 50);
 
-                           iniciarRealtimeSincronizacion(user.uid);
-                    cargarDeudas();
-                    cargarRecordatorios();
+                            iniciarRealtimeSincronizacion(user.uid);
+                    iniciarDeudasRealtime(user.uid);
+                    iniciarRecordatoriosRealtime(user.uid);
                 } catch (err) {
                     showToast("Error al inicializar sesión. Intenta de nuevo.", "error");
                     signOut(auth);
@@ -1614,9 +1620,21 @@
                     unsubscribeRealtime();
                     unsubscribeRealtime = null;
                 }
+                if (unsubscribeDeudasRealtime) {
+                    unsubscribeDeudasRealtime();
+                    unsubscribeDeudasRealtime = null;
+                }
+                if (unsubscribeRecordatoriosRealtime) {
+                    unsubscribeRecordatoriosRealtime();
+                    unsubscribeRecordatoriosRealtime = null;
+                }
                 transaccionesConocidas.clear();
+                deudasConocidas.clear();
+                recordatoriosConocidos.clear();
                 todasLasTransacciones = [];
                 isFirstSyncRun = true;
+                isFirstDeudasSyncRun = true;
+                isFirstRecordatoriosSyncRun = true;
                 
                 const toastContainer = document.getElementById("toast-container");
                 if (toastContainer) {
@@ -2106,54 +2124,87 @@
         }
 
         // Lógica de Deudas y Recordatorios
-        async function cargarDeudas() {
-            if (!window.userToken) return;
+        function iniciarDeudasRealtime(uid) {
+            if (unsubscribeDeudasRealtime) {
+                unsubscribeDeudasRealtime();
+            }
+            const q = query(
+                collection(db, "usuarios", uid, "deudas")
+            );
             const container = document.getElementById("debts-container");
-            try {
-                const response = await fetch("/deudas", {
-                    headers: { "Authorization": "Bearer " + window.userToken }
+            container.innerHTML = '<div class="skeleton-item"></div>';
+
+            unsubscribeDeudasRealtime = onSnapshot(q, (snapshot) => {
+                let deudasActivas = [];
+                let nuevasDeudas = [];
+                
+                snapshot.forEach((doc) => {
+                    const data = doc.data();
+                    if (data.activo === true) {
+                        const d = {
+                            id: doc.id,
+                            persona: data.persona || "",
+                            monto: parseFloat(data.monto || 0),
+                            tipo: data.tipo || "debo",
+                            descripcion: data.descripcion || "",
+                            fecha_registro: data.fecha_registro || ""
+                        };
+                        deudasActivas.push(d);
+                        
+                        if (!deudasConocidas.has(d.id)) {
+                            nuevasDeudas.push(d);
+                            deudasConocidas.add(d.id);
+                        }
+                    }
                 });
-                if (response.ok) {
-                    const deudas = await response.json();
-                    if (deudas.length === 0) {
-                        container.innerHTML = `
-                            <div class="empty-state" style="padding: 1.5rem 1rem;">
-                                <i class="fa-solid fa-hand-holding-dollar" style="font-size: 1.5rem;"></i>
-                                <p style="font-size: 0.8rem;">No hay deudas ni cuentas por cobrar activas.</p>
-                            </div>
-                        `;
-                    } else {
-                        container.innerHTML = "";
-                        deudas.forEach(d => {
-                            const isDebo = d.tipo === "debo";
-                            const styleClass = isDebo ? "egreso-style" : "ingreso-style";
-                            const icon = isDebo ? "fa-circle-arrow-down" : "fa-circle-arrow-up";
-                            const label = isDebo ? "Le debes a" : "Te debe";
-                            const desc = d.descripcion ? ` - ${d.descripcion}` : "";
-                            
-                            container.innerHTML += `
-                                <div class="item-transaction ${styleClass}" style="padding: 0.7rem 0.9rem;">
-                                    <div class="item-details">
-                                        <div class="icon-wrapper" style="width: 32px; height: 32px; font-size: 0.85rem;"><i class="fa-solid ${icon}"></i></div>
-                                        <div class="item-meta">
-                                            <h4 style="font-size: 0.85rem; font-weight:600;">${label} ${d.persona}</h4>
-                                            <p style="font-size: 0.72rem; color:var(--text-muted);">${d.descripcion || 'Sin descripción'}</p>
-                                        </div>
-                                    </div>
-                                    <div class="item-right">
-                                        <div class="item-value" style="font-size: 0.9rem; font-weight:700;">S/. ${d.monto.toFixed(2)}</div>
-                                        <button class="btn-delete" onclick="pagarDeuda('${d.id}')" title="Marcar como pagado/saldado">
-                                            <i class="fa-solid fa-check"></i>
-                                        </button>
+                
+                if (deudasActivas.length === 0) {
+                    container.innerHTML = `
+                        <div class="empty-state" style="padding: 1.5rem 1rem;">
+                            <i class="fa-solid fa-hand-holding-dollar" style="font-size: 1.5rem;"></i>
+                            <p style="font-size: 0.8rem;">No hay deudas ni cuentas por cobrar activas.</p>
+                        </div>
+                    `;
+                } else {
+                    container.innerHTML = "";
+                    deudasActivas.forEach(d => {
+                        const isDebo = d.tipo === "debo";
+                        const styleClass = isDebo ? "egreso-style" : "ingreso-style";
+                        const icon = isDebo ? "fa-circle-arrow-down" : "fa-circle-arrow-up";
+                        const label = isDebo ? "Le debes a" : "Te debe";
+                        
+                        container.innerHTML += `
+                            <div class="item-transaction ${styleClass}" style="padding: 0.7rem 0.9rem;">
+                                <div class="item-details">
+                                    <div class="icon-wrapper" style="width: 32px; height: 32px; font-size: 0.85rem;"><i class="fa-solid ${icon}"></i></div>
+                                    <div class="item-meta">
+                                        <h4 style="font-size: 0.85rem; font-weight:600;">${label} ${d.persona}</h4>
+                                        <p style="font-size: 0.72rem; color:var(--text-muted);">${d.descripcion || 'Sin descripción'}</p>
                                     </div>
                                 </div>
-                            `;
-                        });
-                    }
+                                <div class="item-right">
+                                    <div class="item-value" style="font-size: 0.9rem; font-weight:700;">S/. ${d.monto.toFixed(2)}</div>
+                                    <button class="btn-delete" onclick="pagarDeuda('${d.id}')" title="Marcar como pagado/saldado">
+                                        <i class="fa-solid fa-check"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        `;
+                    });
                 }
-            } catch (err) {
-                console.error("Error al cargar deudas:", err);
-            }
+
+                if (isFirstDeudasSyncRun) {
+                    isFirstDeudasSyncRun = false;
+                    return;
+                }
+
+                if (nuevasDeudas.length > 0) {
+                    nuevasDeudas.forEach(d => {
+                        const label = d.tipo === "debo" ? "Nueva deuda con" : "Nueva cuenta por cobrar de";
+                        showToast(`🤖 ¡Telegram detectado! ${label} ${d.persona}: S/. ${d.monto.toFixed(2)}`, "success");
+                    });
+                }
+            });
         }
 
         async function registrarDeuda(e) {
@@ -2184,7 +2235,6 @@
                     document.getElementById("debt-monto").value = "";
                     document.getElementById("debt-desc").value = "";
                     showToast("Deuda registrada con éxito", "success");
-                    await cargarDeudas();
                 } else {
                     showToast("Error al guardar deuda.", "error");
                 }
@@ -2205,7 +2255,6 @@
                 });
                 if (response.ok) {
                     showToast("Cuenta saldada", "success");
-                    await cargarDeudas();
                 } else {
                     showToast("Error al liquidar deuda.", "error");
                 }
@@ -2214,48 +2263,80 @@
             }
         };
 
-        async function cargarRecordatorios() {
-            if (!window.userToken) return;
+        function iniciarRecordatoriosRealtime(uid) {
+            if (unsubscribeRecordatoriosRealtime) {
+                unsubscribeRecordatoriosRealtime();
+            }
+            const q = query(
+                collection(db, "usuarios", uid, "recordatorios")
+            );
             const container = document.getElementById("reminders-container");
-            try {
-                const response = await fetch("/recordatorios", {
-                    headers: { "Authorization": "Bearer " + window.userToken }
+            container.innerHTML = '<div class="skeleton-item"></div>';
+
+            unsubscribeRecordatoriosRealtime = onSnapshot(q, (snapshot) => {
+                let recordatoriosActivos = [];
+                let nuevosRecordatorios = [];
+
+                snapshot.forEach((doc) => {
+                    const data = doc.data();
+                    if (data.activo === true) {
+                        const r = {
+                            id: doc.id,
+                            titulo: data.titulo || "",
+                            fecha: data.fecha || "",
+                            descripcion: data.descripcion || "",
+                            fecha_registro: data.fecha_registro || ""
+                        };
+                        recordatoriosActivos.push(r);
+                        
+                        if (!recordatoriosConocidos.has(r.id)) {
+                            nuevosRecordatorios.push(r);
+                            recordatoriosConocidos.add(r.id);
+                        }
+                    }
                 });
-                if (response.ok) {
-                    const recordatorios = await response.json();
-                    if (recordatorios.length === 0) {
-                        container.innerHTML = `
-                            <div class="empty-state" style="padding: 1.5rem 1rem;">
-                                <i class="fa-solid fa-bell" style="font-size: 1.5rem;"></i>
-                                <p style="font-size: 0.8rem;">No tienes recordatorios pendientes.</p>
-                            </div>
-                        `;
-                    } else {
-                        container.innerHTML = "";
-                        recordatorios.forEach(r => {
-                            container.innerHTML += `
-                                <div class="item-transaction egreso-style" style="padding: 0.7rem 0.9rem; border-color: rgba(139, 92, 246, 0.15);">
-                                    <div class="item-details">
-                                        <div class="icon-wrapper" style="width: 32px; height: 32px; font-size: 0.85rem; background: rgba(139, 92, 246, 0.1); color: var(--primary);"><i class="fa-solid fa-bell"></i></div>
-                                        <div class="item-meta">
-                                            <h4 style="font-size: 0.85rem; font-weight:600;">${r.titulo}</h4>
-                                            <p style="font-size: 0.72rem; color:var(--text-muted);">${r.descripcion || 'Sin descripción'}</p>
-                                            <p style="font-size:0.68rem; color:var(--text-muted)"><i class="fa-regular fa-clock"></i> Límite: ${r.fecha}</p>
-                                        </div>
-                                    </div>
-                                    <div class="item-right">
-                                        <button class="btn-delete" onclick="completarRecordatorio('${r.id}')" title="Marcar como completado" style="color: var(--success); background: rgba(16, 185, 129, 0.08);">
-                                            <i class="fa-solid fa-check"></i>
-                                        </button>
+
+                if (recordatoriosActivos.length === 0) {
+                    container.innerHTML = `
+                        <div class="empty-state" style="padding: 1.5rem 1rem;">
+                            <i class="fa-solid fa-bell" style="font-size: 1.5rem;"></i>
+                            <p style="font-size: 0.8rem;">No tienes recordatorios pendientes.</p>
+                        </div>
+                    `;
+                } else {
+                    container.innerHTML = "";
+                    recordatoriosActivos.forEach(r => {
+                        container.innerHTML += `
+                            <div class="item-transaction egreso-style" style="padding: 0.7rem 0.9rem; border-color: rgba(139, 92, 246, 0.15);">
+                                <div class="item-details">
+                                    <div class="icon-wrapper" style="width: 32px; height: 32px; font-size: 0.85rem; background: rgba(139, 92, 246, 0.1); color: var(--primary);"><i class="fa-solid fa-bell"></i></div>
+                                    <div class="item-meta">
+                                        <h4 style="font-size: 0.85rem; font-weight:600;">${r.titulo}</h4>
+                                        <p style="font-size: 0.72rem; color:var(--text-muted);">${r.descripcion || 'Sin descripción'}</p>
+                                        <p style="font-size:0.68rem; color:var(--text-muted)"><i class="fa-regular fa-clock"></i> Límite: ${r.fecha}</p>
                                     </div>
                                 </div>
-                            `;
-                        });
-                    }
+                                <div class="item-right">
+                                    <button class="btn-delete" onclick="completarRecordatorio('${r.id}')" title="Marcar como completado" style="color: var(--success); background: rgba(16, 185, 129, 0.08);">
+                                        <i class="fa-solid fa-check"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        `;
+                    });
                 }
-            } catch (err) {
-                console.error("Error al cargar recordatorios:", err);
-            }
+
+                if (isFirstRecordatoriosSyncRun) {
+                    isFirstRecordatoriosSyncRun = false;
+                    return;
+                }
+
+                if (nuevosRecordatorios.length > 0) {
+                    nuevosRecordatorios.forEach(r => {
+                        showToast(`🤖 ¡Telegram detectado! Nuevo recordatorio: ${r.titulo} para el ${r.fecha}`, "success");
+                    });
+                }
+            });
         }
 
         async function registrarRecordatorio(e) {
@@ -2285,7 +2366,6 @@
                     document.getElementById("reminder-fecha").value = "";
                     document.getElementById("reminder-desc").value = "";
                     showToast("Recordatorio guardado", "success");
-                    await cargarRecordatorios();
                 } else {
                     showToast("Error al guardar recordatorio.", "error");
                 }
@@ -2305,7 +2385,6 @@
                 });
                 if (response.ok) {
                     showToast("Recordatorio completado", "success");
-                    await cargarRecordatorios();
                 } else {
                     showToast("Error al liquidar recordatorio.", "error");
                 }

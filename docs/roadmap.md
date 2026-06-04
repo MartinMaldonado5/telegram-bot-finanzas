@@ -18,7 +18,10 @@ El ecosistema **Control de Finanzas Inteligente** es altamente escalable. A cont
 *   **Implementado**: Soporte completo para registrar transacciones en PEN, USD y EUR. Conversión automática e instantánea a la moneda base (Soles) consumiendo tipos de cambio históricos del BCRP (Banco Central de Reserva del Perú) y fallback de Frankfurter, documentando la tasa en la descripción.
 
 ### D. Recordatorios de Pago y Deudas (Completado ✅)
-*   **Implementado**: Los usuarios pueden registrar deudas (lo que deben a otros o les deben a ellos) y recordatorios futuros en lenguaje natural. Los agentes administran y listan estos registros en tiempo real en la subcolección correspondiente.
+*   **Implementado**: Los usuarios pueden registrar deudas (lo que deben a otros o les deben a ellos) y recordatorios futuros en lenguaje natural. Se implementaron **dos agentes especializados independientes**:
+    *   `LoansAndCollectionsAgent`: Gestiona préstamos, cobros y deudas activas (debo / me deben).
+    *   `RemindersAgent`: Gestiona recordatorios y alarmas de pagos futuros.
+*   **Sincronización en Tiempo Real**: Ambas subcolecciones (`/deudas` y `/recordatorios`) se monitorean vía `onSnapshot` en el panel web, con notificaciones flotantes (*toasts*) cuando se registran desde Telegram.
 
 ### E. Integración de Gráficos Visuales y QuickChart en Telegram
 *   **Concepto**: Generar reportes gráficos (ApexCharts o matplotlib) y enviarlos directamente como imágenes en el chat de Telegram ante peticiones como *"Muestra mi gráfico de gastos"*.

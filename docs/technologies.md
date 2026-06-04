@@ -16,7 +16,7 @@ El proyecto **Control de Finanzas Inteligente** está construido sobre tecnolog�
 
 *   **Google ADK (Agent Development Kit - `google-adk` v2.1.0)**:
     *   **Función**: Proporciona el framework oficial de Google para construir y ejecutar arquitecturas de agentes autónomos y multi-agente en Python.
-    *   **Implementación**: Define la jerarquía de orquestador (`CoordinatorAgent`) y sub-agentes cognitivos con control de estado y sesiones en memoria (`InMemorySessionService`).
+    *   **Implementación**: Define una jerarquía de orquestador (`CoordinatorAgent`) y **6 sub-agentes cognitivos** especializados: `TransactionAgent`, `FinancialSummaryAgent`, `LoansAndCollectionsAgent`, `RemindersAgent`, `GeneralSupportAgent` y un `Agente Crítico de Auditoría`. Cada sub-agente se expone como `AgentTool` para aislamiento total de responsabilidades, con control de estado y sesiones en memoria (`InMemorySessionService`).
 *   **Google GenAI SDK (`google-genai`)**:
     *   **Función**: Utilizado por ADK para la comunicación de bajo nivel con la API oficial de Gemini.
     *   **Procesamiento de Intenciones**: Se utiliza el modelo premium de alto rendimiento **Gemini 3.1 Flash-Lite** con soporte nativo de **Function Calling** (herramientas estructuradas).

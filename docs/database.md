@@ -125,7 +125,29 @@ service cloud.firestore {
       match /chat_history/{mensajeId} {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
+      
+      // Reglas para la subcolección de deudas y cuentas por cobrar
+      match /deudas/{deudaId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+      
+      // Reglas para la subcolección de recordatorios de pago
+      match /recordatorios/{recordatorioId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+      
+      // Reglas para el documento de resumen consolidado O(1)
+      match /resumen/{resumenId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+    
+    // Reglas para los códigos de vinculación de Telegram (acceso temporal)
+    match /codigos_telegram/{codigoId} {
+      allow read, write: if request.auth != null;
     }
   }
 }
 ```
+
+> **Nota sobre Sincronización en Tiempo Real**: Las subcolecciones `/transacciones`, `/deudas` y `/recordatorios` son monitoreadas por el frontend mediante listeners `onSnapshot` de Firestore. Esto permite que cualquier cambio realizado desde el Bot de Telegram se refleje instantáneamente en el Panel Web sin necesidad de recargar la página.
