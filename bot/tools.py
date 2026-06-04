@@ -24,10 +24,20 @@ class BotTools:
         if tipo_clean not in ["ingreso", "egreso"]:
             return "Error: El tipo debe ser 'ingreso' o 'egreso'."
             
-        cat_clean = categoria.strip()
+        cat_input = categoria.strip().lower()
+        cat_map = {
+            "comida": "Comida", "comidas": "Comida", "alimento": "Comida", "alimentos": "Comida", "restaurante": "Comida", "restaurantes": "Comida",
+            "transporte": "Transporte", "transportes": "Transporte", "taxi": "Transporte", "taxis": "Transporte", "bus": "Transporte", "pasaje": "Transporte", "pasajes": "Transporte",
+            "sueldo": "Sueldo", "sueldos": "Sueldo", "salario": "Sueldo", "ingreso": "Sueldo", "pago": "Sueldo",
+            "hogar": "Hogar", "casa": "Hogar", "alquiler": "Hogar", "servicios": "Hogar", "luz": "Hogar", "agua": "Hogar",
+            "entretenimiento": "Entretenimiento", "diversion": "Entretenimiento", "cine": "Entretenimiento", "salida": "Entretenimiento", "ocio": "Entretenimiento",
+            "otros": "Otros", "otro": "Otros", "varios": "Otros"
+        }
+        
+        cat_clean = cat_map.get(cat_input, "Otros")
         categorias_permitidas = ["Comida", "Transporte", "Sueldo", "Hogar", "Entretenimiento", "Otros"]
         if cat_clean not in categorias_permitidas:
-            return f"Error: Categoría inválida. Debe ser una de: {', '.join(categorias_permitidas)}"
+            cat_clean = "Otros"
             
         fecha_str = fecha
         if not fecha_str:
@@ -62,12 +72,24 @@ class BotTools:
         except Exception as e:
             return f"Error al guardar en base de datos: {e}"
 
-    async def consultar_balance_actual(self) -> str:
+    async def consultar_balance_actual(self, moneda_destino: str = "PEN") -> str:
         try:
             resumen_data = await obtener_o_inicializar_resumen(self.uid)
             total_ingresos = float(resumen_data.get("total_ingresos", 0.0))
             total_egresos = float(resumen_data.get("total_egresos", 0.0))
             balance_neto = float(resumen_data.get("balance_neto", 0.0))
+            
+            moneda_clean = moneda_destino.upper().strip() if moneda_destino else "PEN"
+            if moneda_clean != "PEN":
+                try:
+                    tasa = await consultar_tipo_cambio("PEN", moneda_clean)
+                    total_ingresos *= tasa
+                    total_egresos *= tasa
+                    balance_neto *= tasa
+                    return f"Balance Neto: {moneda_clean} {balance_neto:.2f} | Ingresos Totales: {moneda_clean} {total_ingresos:.2f} | Egresos Totales: {moneda_clean} {total_egresos:.2f} (T.C. de PEN a {moneda_clean}: {tasa:.4f})"
+                except Exception as e:
+                    logger.error(f"Error al convertir balance a {moneda_clean}: {e}")
+                    
             return f"Balance Neto: S/. {balance_neto:.2f} | Ingresos Totales: S/. {total_ingresos:.2f} | Egresos Totales: S/. {total_egresos:.2f}"
         except Exception as e:
             return f"Error al consultar balance: {e}"
@@ -276,4 +298,105 @@ class BotTools:
             return f"CORREGIDO|Éxito: El balance consolidado ha sido recalculado desde cero a partir de tus transacciones individuales. Nuevo Balance Consolidado:\n- Ingresos Totales: S/. {res_ingresos:.2f}\n- Egresos Totales: S/. {res_egresos:.2f}\n- Saldo Neto: S/. {res_neto:.2f}"
         except Exception as e:
             return f"ERROR|No se pudo completar la reparación: {e}"
+
+    async def registrar_deuda(self, persona: str, monto: float, tipo: str, descripcion: str = "") -> str:
+        if monto <= 0:
+            return "Error: El monto de la deuda debe ser positivo."
+        tipo_clean = tipo.lower().strip()
+        if tipo_clean not in ["debo", "me_deben"]:
+            return "Error: El tipo de deuda debe ser 'debo' o 'me_deben'."
+        
+        try:
+            ref = db.collection("usuarios").document(self.uid).collection("deudas").document()
+            doc_data = {
+                "persona": persona.strip(),
+                "monto": float(monto),
+                "tipo": tipo_clean,
+                "descripcion": descripcion.strip(),
+                "fecha_registro": obtener_fecha_hora_lima().isoformat(),
+                "activo": True
+            }
+            await ref.set(doc_data)
+            tipo_label = "le debes a" if tipo_clean == "debo" else "te debe"
+            return f"Éxito: Deuda registrada. Ahora {tipo_label} {persona} la suma de S/. {monto:.2f}."
+        except Exception as e:
+            return f"Error al registrar la deuda en base de datos: {e}"
+
+    async def listar_deudas(self) -> str:
+        try:
+            docs = db.collection("usuarios").document(self.uid).collection("deudas").where("activo", "==", True).stream()
+            lines = []
+            async for doc in docs:
+                data = doc.to_dict()
+                tipo_label = "Debes a" if data.get("tipo") == "debo" else "Te debe"
+                desc = f" ({data.get('descripcion')})" if data.get("descripcion") else ""
+                lines.append(f"- {tipo_label} {data.get('persona')}: S/. {data.get('monto'):.2f}{desc}")
+            
+            if not lines:
+                return "No tienes deudas ni cuentas por cobrar registradas."
+            return "Cuentas y Deudas Activas:\n" + "\n".join(lines)
+        except Exception as e:
+            return f"Error al listar las deudas: {e}"
+
+    async def registrar_recordatorio(self, titulo: str, fecha: str, descripcion: str = "") -> str:
+        try:
+            ref = db.collection("usuarios").document(self.uid).collection("recordatorios").document()
+            doc_data = {
+                "titulo": titulo.strip(),
+                "fecha": fecha.strip(),
+                "descripcion": descripcion.strip(),
+                "fecha_registro": obtener_fecha_hora_lima().isoformat(),
+                "activo": True
+            }
+            await ref.set(doc_data)
+            return f"Éxito: Recordatorio guardado para el {fecha}: '{titulo}'."
+        except Exception as e:
+            return f"Error al registrar recordatorio en base de datos: {e}"
+
+    async def listar_recordatorios(self) -> str:
+        try:
+            docs = db.collection("usuarios").document(self.uid).collection("recordatorios").where("activo", "==", True).stream()
+            lines = []
+            async for doc in docs:
+                data = doc.to_dict()
+                desc = f" - {data.get('descripcion')}" if data.get('descripcion') else ""
+                lines.append(f"- [{data.get('fecha')}] {data.get('titulo')}{desc}")
+            
+            if not lines:
+                return "No tienes recordatorios pendientes."
+            return "Recordatorios Pendientes:\n" + "\n".join(lines)
+        except Exception as e:
+            return f"Error al obtener recordatorios: {e}"
+
+    async def calcular_fecha_relativa(self, expresion: str) -> str:
+        from datetime import timedelta
+        ahora = obtener_fecha_hora_lima()
+        exp = expresion.lower().strip()
+        
+        try:
+            if "hoy" in exp:
+                dt = ahora
+            elif "ayer" in exp:
+                dt = ahora - timedelta(days=1)
+            elif "anteayer" in exp:
+                dt = ahora - timedelta(days=2)
+            elif "hace" in exp and "dia" in exp:
+                import re
+                nums = re.findall(r'\d+', exp)
+                if nums:
+                    dt = ahora - timedelta(days=int(nums[0]))
+                else:
+                    dt = ahora
+            elif "fin de semana pasado" in exp:
+                dias_al_domingo = (ahora.weekday() - 6) % 7
+                if dias_al_domingo == 0:
+                    dias_al_domingo = 7
+                domingo_pasado = ahora - timedelta(days=dias_al_domingo)
+                sabado_pasado = domingo_pasado - timedelta(days=1)
+                return f"RANGO|{sabado_pasado.strftime('%Y-%m-%d')}|{domingo_pasado.strftime('%Y-%m-%d')}"
+            else:
+                return f"FECHA|{ahora.strftime('%Y-%m-%d')}"
+            return f"FECHA|{dt.strftime('%Y-%m-%d')}"
+        except Exception as e:
+            return f"ERROR|No se pudo calcular la fecha: {e}"
 

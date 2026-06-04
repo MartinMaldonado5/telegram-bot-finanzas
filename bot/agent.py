@@ -316,6 +316,9 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
     14. PLATAFORMA WEB DEL PROYECTO: Este proyecto cuenta con una aplicación web interactiva en tiempo real (Panel o Plataforma Web) ubicada en: https://finanzaslima.online
         - Si el usuario te pregunta por la página web, la plataforma, el panel, la app o cómo ver sus gráficos e iniciar sesión, respóndele de manera amigable y clara proporcionándole el enlace directo: https://finanzaslima.online.
         - Explícale que en la web puede ver sus gráficos de gastos e ingresos interactivos, revisar el historial completo de sus movimientos financieros y generar el código de 6 dígitos para la vinculación con Telegram.
+    15. GESTIÓN DE DEUDAS: Si el usuario te indica que debe dinero (ej. "debo 50 soles a Carlos") o que le deben dinero (ej. "Carlos me debe 100 soles"), llama a 'registrar_deuda'. Si te pide listar deudas o saldos por cobrar, llama a 'listar_deudas'.
+    16. RECORDATORIOS Y ALERTAS: Si el usuario te pide recordar un compromiso o pago para una fecha futura (ej. "recuérdame pagar el internet el 10 de este mes"), llama a 'registrar_recordatorio'. Para ver sus recordatorios, llama a 'listar_recordatorios'.
+    17. FECHAS RELATIVAS COMPLEJAS: Si el usuario te hace una pregunta temporal compleja (ej. "fin de semana pasado") y tienes dudas sobre las fechas exactas, llama a 'calcular_fecha_relativa' para obtener el rango o fecha precisa en formato AAAA-MM-DD.
     """
 
     # Definición de herramientas en formato OpenAPI para la API REST de Gemini
@@ -340,7 +343,13 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                 },
                 {
                     "name": "consultar_balance_actual",
-                    "description": "Consulta el saldo neto, ingresos totales y egresos totales acumulados del usuario en Firestore."
+                    "description": "Consulta el saldo neto, ingresos totales y egresos totales acumulados del usuario en Firestore.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "moneda_destino": {"type": "STRING", "description": "Código opcional de la moneda extranjera a la que convertir el balance (ej. USD, EUR, PEN)."}
+                        }
+                    }
                 },
                 {
                     "name": "listar_movimientos_recientes",
@@ -416,6 +425,52 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                 {
                     "name": "reparar_balances_desalineados",
                     "description": "Borra el resumen consolidado general y lo recalcula sumando de forma atómica todas las transacciones individuales en la base de datos."
+                },
+                {
+                    "name": "registrar_deuda",
+                    "description": "Registra una deuda activa o cuenta por cobrar.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "persona": {"type": "STRING", "description": "Nombre de la persona involucrada."},
+                            "monto": {"type": "NUMBER", "description": "Monto de la deuda (debe ser positivo)."},
+                            "tipo": {"type": "STRING", "description": "Tipo de deuda. Debe ser estrictamente 'debo' (si yo le debo a la persona) o 'me_deben' (si la persona me debe a mí)."},
+                            "descripcion": {"type": "STRING", "description": "Detalle u observaciones opcionales."}
+                        },
+                        "required": ["persona", "monto", "tipo"]
+                    }
+                },
+                {
+                    "name": "listar_deudas",
+                    "description": "Lista todas las deudas y cuentas por cobrar activas del usuario."
+                },
+                {
+                    "name": "registrar_recordatorio",
+                    "description": "Registra un recordatorio con fecha y título.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "titulo": {"type": "STRING", "description": "Título o asunto del recordatorio."},
+                            "fecha": {"type": "STRING", "description": "Fecha del recordatorio en formato AAAA-MM-DD."},
+                            "descripcion": {"type": "STRING", "description": "Descripción u observaciones opcionales."}
+                        },
+                        "required": ["titulo", "fecha"]
+                    }
+                },
+                {
+                    "name": "listar_recordatorios",
+                    "description": "Retorna la lista de todos los recordatorios activos y pendientes del usuario."
+                },
+                {
+                    "name": "calcular_fecha_relativa",
+                    "description": "Calcula una fecha exacta en formato AAAA-MM-DD a partir de expresiones de tiempo relativas (ej. 'fin de semana pasado', 'hace 3 dias').",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "expresion": {"type": "STRING", "description": "La expresión de tiempo relativa (ej. 'fin de semana pasado', 'hace 5 dias')."}
+                        },
+                        "required": ["expresion"]
+                    }
                 }
             ]
         }
@@ -539,7 +594,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                 if name == "registrar_transaccion":
                     result = await bt.registrar_transaccion(**args)
                 elif name == "consultar_balance_actual":
-                    result = await bt.consultar_balance_actual()
+                    result = await bt.consultar_balance_actual(**args)
                 elif name == "listar_movimientos_recientes":
                     result = await bt.listar_movimientos_recientes(**args)
                 elif name == "buscar_transaccion_extrema":
@@ -563,6 +618,16 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                     result = await bt.verificar_consistencia_datos()
                 elif name == "reparar_balances_desalineados":
                     result = await bt.reparar_balances_desalineados()
+                elif name == "registrar_deuda":
+                    result = await bt.registrar_deuda(**args)
+                elif name == "listar_deudas":
+                    result = await bt.listar_deudas()
+                elif name == "registrar_recordatorio":
+                    result = await bt.registrar_recordatorio(**args)
+                elif name == "listar_recordatorios":
+                    result = await bt.listar_recordatorios()
+                elif name == "calcular_fecha_relativa":
+                    result = await bt.calcular_fecha_relativa(**args)
                         
                 logger.info(f"[PROFILING] Ejecucion de herramienta {name} tomo: {time.time() - t_tool_start:.4f}s")
                 
@@ -661,7 +726,7 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                             if name == "registrar_transaccion":
                                 result = await bt.registrar_transaccion(**args)
                             elif name == "consultar_balance_actual":
-                                result = await bt.consultar_balance_actual()
+                                result = await bt.consultar_balance_actual(**args)
                             elif name == "listar_movimientos_recientes":
                                 result = await bt.listar_movimientos_recientes(**args)
                             elif name == "buscar_transaccion_extrema":
@@ -679,6 +744,16 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
                                 result = await bt.verificar_consistencia_datos()
                             elif name == "reparar_balances_desalineados":
                                 result = await bt.reparar_balances_desalineados()
+                            elif name == "registrar_deuda":
+                                result = await bt.registrar_deuda(**args)
+                            elif name == "listar_deudas":
+                                result = await bt.listar_deudas()
+                            elif name == "registrar_recordatorio":
+                                result = await bt.registrar_recordatorio(**args)
+                            elif name == "listar_recordatorios":
+                                result = await bt.listar_recordatorios()
+                            elif name == "calcular_fecha_relativa":
+                                result = await bt.calcular_fecha_relativa(**args)
                             
                             func_response_part = types.Part(
                                 function_response=types.FunctionResponse(
