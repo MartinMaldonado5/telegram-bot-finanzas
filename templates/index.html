@@ -51,9 +51,10 @@
         }
 
         /* Contenedor Principal con animación suave */
+        /* Contenedor Principal con animación suave */
         .container {
             width: 100%;
-            max-width: 1080px;
+            max-width: 1360px;
             opacity: 0;
             transform: translateY(15px);
             transition: opacity 0.5s cubic-bezier(0.16, 1, 0.3, 1), transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
@@ -64,6 +65,159 @@
             display: block;
             opacity: 1;
             transform: translateY(0);
+        }
+
+        /* Layout del Dashboard Premium */
+        .app-layout {
+            display: grid;
+            grid-template-columns: 260px 1fr;
+            gap: 1.5rem;
+            align-items: start;
+            width: 100%;
+        }
+
+        .sidebar {
+            background: var(--card-bg);
+            backdrop-filter: blur(25px);
+            border: 1px solid var(--card-border);
+            border-radius: 26px;
+            padding: 2rem 1.5rem;
+            display: flex;
+            flex-direction: column;
+            gap: 2rem;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.2);
+            position: sticky;
+            top: 1.5rem;
+            height: calc(100vh - 3rem);
+            min-height: 580px;
+        }
+
+        .sidebar-brand {
+            display: flex;
+            align-items: center;
+            gap: 0.8rem;
+            font-size: 1.35rem;
+            font-weight: 700;
+            color: var(--text-main);
+        }
+
+        .sidebar-brand i {
+            color: var(--primary);
+            font-size: 1.6rem;
+            text-shadow: 0 0 10px var(--primary-glow);
+        }
+
+        .sidebar-menu {
+            display: flex;
+            flex-direction: column;
+            gap: 0.6rem;
+            list-style: none;
+            flex-grow: 1;
+        }
+
+        .sidebar-menu-btn {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            padding: 0.95rem 1.25rem;
+            color: var(--text-muted);
+            background: transparent;
+            border: none;
+            border-radius: 14px;
+            font-size: 0.95rem;
+            font-weight: 600;
+            cursor: pointer;
+            width: 100%;
+            text-align: left;
+            transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .sidebar-menu-btn:hover {
+            color: var(--text-main);
+            background: rgba(255, 255, 255, 0.03);
+            transform: translateX(4px);
+        }
+
+        .sidebar-menu-btn.active {
+            color: #ffffff;
+            background: linear-gradient(135deg, var(--primary) 0%, #a78bfa 100%);
+            box-shadow: 0 8px 20px var(--primary-glow);
+        }
+
+        .sidebar-footer {
+            border-top: 1px solid var(--card-border);
+            padding-top: 1.5rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+
+        .main-content {
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+            width: 100%;
+            min-width: 0; /* Evita que los charts rompan el grid */
+        }
+
+        /* Secciones de la Aplicación */
+        .app-section {
+            display: none;
+            animation: slideUpSection 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        .app-section.active {
+            display: block;
+        }
+
+        @keyframes slideUpSection {
+            from { opacity: 0; transform: translateY(12px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        @media (max-width: 992px) {
+            .app-layout {
+                grid-template-columns: 1fr;
+            }
+            .sidebar {
+                position: relative;
+                top: 0;
+                height: auto;
+                min-height: auto;
+                flex-direction: row;
+                flex-wrap: wrap;
+                justify-content: space-between;
+                align-items: center;
+                padding: 1.25rem;
+                gap: 1rem;
+            }
+            .sidebar-brand {
+                width: auto;
+            }
+            .sidebar-menu {
+                flex-direction: row;
+                width: 100%;
+                justify-content: space-around;
+                border-top: 1px solid var(--card-border);
+                padding-top: 1rem;
+                margin-top: 0.5rem;
+            }
+            .sidebar-menu-btn {
+                padding: 0.8rem 1rem;
+                font-size: 0.85rem;
+                justify-content: center;
+            }
+            .sidebar-menu-btn:hover {
+                transform: none;
+            }
+            .sidebar-footer {
+                width: 100%;
+                flex-direction: row;
+                justify-content: space-between;
+                align-items: center;
+                border-top: none;
+                padding-top: 0;
+            }
         }
 
         /* Pantalla de Carga Interactiva y Suave */
@@ -623,231 +777,148 @@
 
     <!-- Pantalla de la Aplicación -->
     <div class="container" id="app-screen">
-        <header>
-            <div class="header-left">
-                <h1>Mis Finanzas</h1>
-                <p>Espacio personal 100% privado en Firestore</p>
-            </div>
-            <div class="header-right">
-                <div class="profile-badge">
-                    <img id="user-photo" src="" alt="Foto de perfil">
-                    <span id="user-name">Cargando...</span>
+        <div class="app-layout">
+            <!-- Barra Lateral (Sidebar) -->
+            <aside class="sidebar">
+                <div class="sidebar-brand">
+                    <i class="fa-solid fa-wallet"></i>
+                    <span>Mis Finanzas</span>
                 </div>
-                <button class="btn-logout" id="btn-logout">
-                    <i class="fa-solid fa-right-from-bracket"></i> Salir
-                </button>
-            </div>
-        </header>
-
-        <!-- Barra de Filtros por Período -->
-        <div class="filters-bar" style="margin-bottom: 1.5rem; display: flex; justify-content: space-between; align-items: center; background: var(--card-bg); backdrop-filter: blur(20px); border: 1px solid var(--card-border); padding: 0.9rem 1.5rem; border-radius: 18px; box-shadow: 0 10px 30px rgba(0,0,0,0.15);">
-            <span style="font-weight: 500; font-size: 0.95rem; color: var(--text-main); display: inline-flex; align-items: center; gap: 0.5rem;">
-                <i class="fa-solid fa-calendar-days" style="color: var(--primary);"></i> Filtrar por Período:
-            </span>
-            <select id="month-filter" class="form-control" style="width: auto; min-width: 180px; margin-top: 0; background: rgba(0,0,0,0.25); border-color: var(--card-border); font-weight: 500;">
-                <option value="all">Todo el Historial</option>
-                <option value="current">Mes Actual</option>
-                <option value="prev">Mes Anterior</option>
-            </select>
-        </div>
-
-        <!-- Dashboard Resumen -->
-        <div class="summary-grid">
-            <div class="card-summary balance">
-                <div class="summary-info balance">
-                    <h3>Balance Neto</h3>
-                    <div class="amount" id="sum-balance">S/. 0.00</div>
-                </div>
-                <div class="summary-icon"><i class="fa-solid fa-wallet"></i></div>
-            </div>
-
-            <div class="card-summary">
-                <div class="summary-info ingresos">
-                    <h3>Ingresos Totales</h3>
-                    <div class="amount" id="sum-ingresos">S/. 0.00</div>
-                </div>
-                <div class="summary-icon"><i class="fa-solid fa-circle-arrow-up"></i></div>
-            </div>
-
-            <div class="card-summary">
-                <div class="summary-info egresos">
-                    <h3>Egresos Totales</h3>
-                    <div class="amount" id="sum-egresos">S/. 0.00</div>
-                </div>
-                <div class="summary-icon"><i class="fa-solid fa-circle-arrow-down"></i></div>
-            </div>
-        </div>
-
-        <!-- Gráficos Interactivos Premium ApexCharts -->
-        <div class="charts-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); gap: 1.25rem; margin-bottom: 1.5rem;">
-            <div class="section-card">
-                <h2><span><i class="fa-solid fa-chart-bar"></i> Comparativa: Ingresos vs. Egresos</span></h2>
-                <div id="bar-chart" style="min-height: 280px; margin-top: 1rem;"></div>
-            </div>
-            <div class="section-card">
-                <h2><span><i class="fa-solid fa-chart-line"></i> Evolución de Ahorros (Balance)</span></h2>
-                <div id="line-chart" style="min-height: 280px; margin-top: 1rem;"></div>
-            </div>
-        </div>
-
-        <!-- Contenido Principal -->
-        <div class="main-grid">
-            <!-- Formulario -->
-            <div class="section-card" id="finance-form-card">
-                <h2><span><i class="fa-solid fa-money-bill-transfer"></i> <span id="form-title">Nueva Transacción</span></span></h2>
-                <form id="finance-form">
-                    <div style="display: grid; grid-template-columns: 1fr 110px; gap: 0.75rem; margin-bottom: 1.25rem;">
-                        <div class="form-group" style="margin-bottom: 0;">
-                            <label for="monto">Monto</label>
-                            <input type="number" step="0.01" min="0.01" class="form-control" id="monto" placeholder="Ej: 45.50" required>
-                        </div>
-                        <div class="form-group" style="margin-bottom: 0;">
-                            <label for="moneda">Moneda</label>
-                            <select class="form-control" id="moneda" required>
-                                <option value="PEN">S/. PEN</option>
-                                <option value="USD">$ USD</option>
-                                <option value="EUR">€ EUR</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div id="conversion-preview" style="display: none; font-size: 0.8rem; color: var(--success); margin-top: -0.75rem; margin-bottom: 1.25rem; font-weight: 500; align-items: center; gap: 0.4rem;">
-                        <i class="fa-solid fa-calculator"></i> <span id="conversion-text">Equivale a S/. 0.00 (T.C. estimado 3.75)</span>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="tipo">Tipo</label>
-                        <select class="form-control" id="tipo" required>
-                            <option value="egreso">Egreso (-)</option>
-                            <option value="ingreso">Ingreso (+)</option>
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="categoria">Categoría</label>
-                        <select class="form-control" id="categoria" required>
-                            <option value="Comida">Comida 🍔</option>
-                            <option value="Transporte">Transporte 🚗</option>
-                            <option value="Sueldo">Sueldo / Ingreso 💰</option>
-                            <option value="Hogar">Servicios / Hogar 🏠</option>
-                            <option value="Entretenimiento">Diversión 🍿</option>
-                            <option value="Otros">Otros ⚙️</option>
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="descripcion">Descripción</label>
-                        <input type="text" class="form-control" id="descripcion" placeholder="Ej: Almuerzo del menú diario">
-                    </div>
-
-                    <div class="form-group">
-                        <label for="fecha">Fecha</label>
-                        <input type="date" class="form-control" id="fecha">
-                    </div>
-
-                    <div style="display: flex; gap: 0.75rem; margin-top: 1.5rem;">
-                        <button type="submit" id="btn-submit" class="btn" style="margin-top: 0; flex: 2;"><i class="fa-solid fa-plus"></i> Registrar</button>
-                        <button type="button" id="btn-cancel-edit" class="btn" style="margin-top: 0; flex: 1; display: none; background: rgba(255,255,255,0.05); border: 1px solid var(--card-border); color: var(--text-main); box-shadow: none;">Cancelar</button>
-                    </div>
-                </form>
-                
-                <div id="alert-container"></div>
-
-                <!-- Telegram Integration Section -->
-                <div style="margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--card-border);">
-                    <h3 style="font-size: 1rem; font-weight: 600; margin-bottom: 0.75rem; display: flex; align-items: center; gap: 0.6rem;">
-                        <i class="fa-brands fa-telegram" style="color:#229ED9; font-size:1.2rem;"></i> Vincular Telegram 🤖
-                    </h3>
-                    <p style="font-size: 0.8rem; color: var(--text-muted); line-height: 1.4; margin-bottom: 1rem;">
-                        ¡Controla tus finanzas enviando mensajes de texto o notas de voz a tu asistente inteligente en Telegram!
-                    </p>
-                    
-                    <!-- Botones en Fila -->
-                    <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
-                        <button id="btn-telegram-code" class="btn" style="flex: 1; min-width: 140px; background:#229ED9; box-shadow:0 4px 15px rgba(34,158,217,0.3); margin-top:0;">
-                            <i class="fa-solid fa-key"></i> Generar Código
+                <ul class="sidebar-menu">
+                    <li>
+                        <button class="sidebar-menu-btn active" data-section="sec-dashboard" data-title="Resumen General">
+                            <i class="fa-solid fa-chart-pie"></i> Resumen
                         </button>
-                        <a href="https://t.me/finanzaslima_bot" target="_blank" class="btn" style="flex: 1; min-width: 140px; background: rgba(34,158,217,0.1); border: 1px solid rgba(34,158,217,0.3); color: #229ED9; box-shadow: none; margin-top:0; text-decoration:none; display:inline-flex; justify-content:center; align-items:center;">
-                            <i class="fa-brands fa-telegram"></i> Ir al Bot de Telegram
-                        </a>
+                    </li>
+                    <li>
+                        <button class="sidebar-menu-btn" data-section="sec-transactions" data-title="Historial y Transacciones">
+                            <i class="fa-solid fa-money-bill-transfer"></i> Transacciones
+                        </button>
+                    </li>
+                    <li>
+                        <button class="sidebar-menu-btn" data-section="sec-debts" data-title="Deudas y Recordatorios">
+                            <i class="fa-solid fa-hand-holding-dollar"></i> Deudas y Alarmas
+                        </button>
+                    </li>
+                    <li>
+                        <button class="sidebar-menu-btn" data-section="sec-assistant" data-title="Asistente de Telegram e IA">
+                            <i class="fa-brands fa-telegram"></i> Telegram e IA
+                        </button>
+                    </li>
+                </ul>
+                <div class="sidebar-footer">
+                    <div class="profile-badge" style="width: 100%; justify-content: center; background: rgba(255,255,255,0.02);">
+                        <img id="user-photo" src="" alt="Foto de perfil">
+                        <span id="user-name" style="max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Cargando...</span>
                     </div>
-
-                    <!-- Código de Vinculación y Deep Link -->
-                    <div id="telegram-code-display" style="display:none; margin-top:1.25rem; text-align:center; padding:1.2rem; background:rgba(34, 158, 217, 0.05); border-radius:18px; border:1px dashed rgba(34, 158, 217, 0.3);">
-                        <span style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:0.25rem;">Código de Vinculación:</span>
-                        <strong id="telegram-code-text" style="font-size:1.8rem; letter-spacing:4px; color:#229ED9; display:block; margin-bottom:0.75rem;">------</strong>
-                        
-                        <p style="font-size:0.78rem; color:var(--text-muted); margin-bottom:0.75rem; line-height:1.4;">
-                            Envía el código al bot de Telegram, o haz clic en el siguiente botón para vincular de forma automática e instantánea:
-                        </p>
-                        
-                        <a id="btn-telegram-deeplink" href="https://t.me/finanzaslima_bot" target="_blank" class="btn" style="background:#10b981; box-shadow:0 4px 15px rgba(16,185,129,0.3); margin-top:0.25rem; text-decoration:none; display:inline-flex; width:100%; padding:0.75rem; font-size:0.9rem; justify-content:center; align-items:center; border-radius:12px; font-weight:600;">
-                            <i class="fa-solid fa-bolt"></i> Vincular en 1 Clic
-                        </a>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Escáner de Recibos con IA -->
-            <div class="section-card" style="margin-top: 0;">
-                <h2><span><i class="fa-solid fa-camera"></i> Escáner de Recibos con IA 📸</span></h2>
-                <p style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.4; margin-bottom: 1.25rem;">
-                    Sube una foto de tu boleta, ticket o recibo físico. Nuestro cerebro **Gemini 3.1 Flash Lite** extraerá el comercio, fecha, total y registrará el gasto en 1 segundo.
-                </p>
-                <div id="drop-zone" style="border: 2px dashed rgba(139, 92, 246, 0.3); border-radius: 18px; padding: 2rem 1.5rem; text-align: center; cursor: pointer; background: rgba(139, 92, 246, 0.02); transition: all 0.3s ease; position: relative;">
-                    <input type="file" id="receipt-file" accept="image/*" style="display: none;">
-                    <div id="drop-zone-content">
-                        <i class="fa-solid fa-cloud-arrow-up" style="font-size: 2.2rem; color: var(--primary); margin-bottom: 0.75rem; text-shadow: 0 0 10px var(--primary-glow);"></i>
-                        <strong style="display: block; font-size: 0.9rem; margin-bottom: 0.25rem;">Arrastra tu recibo aquí</strong>
-                        <span style="font-size: 0.75rem; color: var(--text-muted);">o haz clic para explorar tus archivos</span>
-                    </div>
-                    <div id="drop-zone-loading" style="display: none;">
-                        <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 2.2rem; color: var(--primary); margin-bottom: 0.75rem;"></i>
-                        <strong style="display: block; font-size: 0.9rem; margin-bottom: 0.25rem;">Analizando con Gemini...</strong>
-                        <span style="font-size: 0.75rem; color: var(--text-muted);">Leyendo comercio, montos y categoría...</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Historial -->
-            <div class="section-card">
-                <h2><span><i class="fa-solid fa-list-ul"></i> Historial Reciente</span></h2>
-                
-                <!-- Acordeón de Búsqueda Avanzada -->
-                <div style="margin-bottom: 1.25rem; border: 1px solid var(--card-border); border-radius: 16px; background: rgba(0, 0, 0, 0.2); overflow: hidden;">
-                    <button type="button" id="btn-toggle-search" style="width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.25rem; background: transparent; border: none; color: var(--text-main); font-weight: 600; font-size: 0.9rem; cursor: pointer; transition: background 0.2s ease;">
-                        <span><i class="fa-solid fa-magnifying-glass" style="color: var(--primary); margin-right: 0.5rem;"></i> Búsqueda Avanzada / Filtros RAG</span>
-                        <i class="fa-solid fa-chevron-down" id="search-chevron" style="transition: transform 0.3s ease; font-size: 0.8rem; color: var(--text-muted);"></i>
+                    <button class="btn-logout" id="btn-logout" style="width: 100%; justify-content: center; margin-top: 0.5rem;">
+                        <i class="fa-solid fa-right-from-bracket"></i> Salir
                     </button>
-                    
-                    <div id="search-filters-container" style="display: none; padding: 1.25rem; border-top: 1px solid var(--card-border); animation: slideUp 0.3s ease;">
-                        <form id="rag-search-form" style="display: grid; grid-template-columns: 1fr; gap: 1rem;">
-                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem;">
-                                <div class="form-group" style="margin-bottom: 0;">
-                                    <label for="search-fecha-inicio">Desde</label>
-                                    <input type="date" class="form-control" id="search-fecha-inicio">
-                                </div>
-                                <div class="form-group" style="margin-bottom: 0;">
-                                    <label for="search-fecha-fin">Hasta</label>
-                                    <input type="date" class="form-control" id="search-fecha-fin">
-                                </div>
+                </div>
+            </aside>
+
+            <!-- Contenido Principal -->
+            <main class="main-content">
+                <!-- Encabezado de Contenido -->
+                <header style="margin-bottom: 0.5rem;">
+                    <div class="header-left">
+                        <h1 id="page-title">Resumen General</h1>
+                        <p>Espacio personal 100% privado en Firestore</p>
+                    </div>
+                </header>
+
+                <!-- Sección 1: Dashboard / Resumen -->
+                <section id="sec-dashboard" class="app-section active">
+                    <!-- Barra de Filtros por Período -->
+                    <div class="filters-bar" style="margin-bottom: 1.5rem; display: flex; justify-content: space-between; align-items: center; background: var(--card-bg); backdrop-filter: blur(20px); border: 1px solid var(--card-border); padding: 0.9rem 1.5rem; border-radius: 18px; box-shadow: 0 10px 30px rgba(0,0,0,0.15);">
+                        <span style="font-weight: 500; font-size: 0.95rem; color: var(--text-main); display: inline-flex; align-items: center; gap: 0.5rem;">
+                            <i class="fa-solid fa-calendar-days" style="color: var(--primary);"></i> Filtrar por Período:
+                        </span>
+                        <select id="month-filter" class="form-control" style="width: auto; min-width: 180px; margin-top: 0; background: rgba(0,0,0,0.25); border-color: var(--card-border); font-weight: 500;">
+                            <option value="all">Todo el Historial</option>
+                            <option value="current">Mes Actual</option>
+                            <option value="prev">Mes Anterior</option>
+                        </select>
+                    </div>
+
+                    <!-- Dashboard Resumen -->
+                    <div class="summary-grid">
+                        <div class="card-summary balance">
+                            <div class="summary-info balance">
+                                <h3>Balance Neto</h3>
+                                <div class="amount" id="sum-balance">S/. 0.00</div>
                             </div>
-                            
-                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem;">
-                                <div class="form-group" style="margin-bottom: 0;">
-                                    <label for="search-monto-min">Monto Mínimo</label>
-                                    <input type="number" step="0.01" min="0" class="form-control" id="search-monto-min" placeholder="Min">
-                                </div>
-                                <div class="form-group" style="margin-bottom: 0;">
-                                    <label for="search-monto-max">Monto Máximo</label>
-                                    <input type="number" step="0.01" min="0" class="form-control" id="search-monto-max" placeholder="Max">
-                                </div>
+                            <div class="summary-icon"><i class="fa-solid fa-wallet"></i></div>
+                        </div>
+
+                        <div class="card-summary">
+                            <div class="summary-info ingresos">
+                                <h3>Ingresos Totales</h3>
+                                <div class="amount" id="sum-ingresos">S/. 0.00</div>
                             </div>
-                            
-                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem;">
-                                <div class="form-group" style="margin-bottom: 0;">
-                                    <label for="search-categoria">Categoría</label>
-                                    <select class="form-control" id="search-categoria">
-                                        <option value="">Todas</option>
+                            <div class="summary-icon"><i class="fa-solid fa-circle-arrow-up"></i></div>
+                        </div>
+
+                        <div class="card-summary">
+                            <div class="summary-info egresos">
+                                <h3>Egresos Totales</h3>
+                                <div class="amount" id="sum-egresos">S/. 0.00</div>
+                            </div>
+                            <div class="summary-icon"><i class="fa-solid fa-circle-arrow-down"></i></div>
+                        </div>
+                    </div>
+
+                    <div id="alert-container" style="margin-top: 0.5rem; margin-bottom: 1.5rem;"></div>
+
+                    <!-- Gráficos Interactivos Premium ApexCharts -->
+                    <div class="charts-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 1.25rem;">
+                        <div class="section-card">
+                            <h2><span><i class="fa-solid fa-chart-bar"></i> Comparativa: Ingresos vs. Egresos</span></h2>
+                            <div id="bar-chart" style="min-height: 280px; margin-top: 1rem;"></div>
+                        </div>
+                        <div class="section-card">
+                            <h2><span><i class="fa-solid fa-chart-line"></i> Evolución de Ahorros (Balance)</span></h2>
+                            <div id="line-chart" style="min-height: 280px; margin-top: 1rem;"></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Sección 2: Transacciones -->
+                <section id="sec-transactions" class="app-section">
+                    <div class="main-grid">
+                        <!-- Formulario -->
+                        <div class="section-card" id="finance-form-card">
+                            <h2><span><i class="fa-solid fa-money-bill-transfer"></i> <span id="form-title">Nueva Transacción</span></span></h2>
+                            <form id="finance-form">
+                                <div style="display: grid; grid-template-columns: 1fr 110px; gap: 0.75rem; margin-bottom: 1.25rem;">
+                                    <div class="form-group" style="margin-bottom: 0;">
+                                        <label for="monto">Monto</label>
+                                        <input type="number" step="0.01" min="0.01" class="form-control" id="monto" placeholder="Ej: 45.50" required>
+                                    </div>
+                                    <div class="form-group" style="margin-bottom: 0;">
+                                        <label for="moneda">Moneda</label>
+                                        <select class="form-control" id="moneda" required>
+                                            <option value="PEN">S/. PEN</option>
+                                            <option value="USD">$ USD</option>
+                                            <option value="EUR">€ EUR</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div id="conversion-preview" style="display: none; font-size: 0.8rem; color: var(--success); margin-top: -0.75rem; margin-bottom: 1.25rem; font-weight: 500; align-items: center; gap: 0.4rem;">
+                                    <i class="fa-solid fa-calculator"></i> <span id="conversion-text">Equivale a S/. 0.00 (T.C. estimado 3.75)</span>
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="tipo">Tipo</label>
+                                    <select class="form-control" id="tipo" required>
+                                        <option value="egreso">Egreso (-)</option>
+                                        <option value="ingreso">Ingreso (+)</option>
+                                    </select>
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="categoria">Categoría</label>
+                                    <select class="form-control" id="categoria" required>
                                         <option value="Comida">Comida 🍔</option>
                                         <option value="Transporte">Transporte 🚗</option>
                                         <option value="Sueldo">Sueldo / Ingreso 💰</option>
@@ -856,94 +927,223 @@
                                         <option value="Otros">Otros ⚙️</option>
                                     </select>
                                 </div>
-                                <div class="form-group" style="margin-bottom: 0;">
-                                    <label for="search-tipo">Tipo</label>
-                                    <select class="form-control" id="search-tipo">
-                                        <option value="">Todos</option>
-                                        <option value="egreso">Egreso (-)</option>
-                                        <option value="ingreso">Ingreso (+)</option>
-                                    </select>
+
+                                <div class="form-group">
+                                    <label for="descripcion">Descripción</label>
+                                    <input type="text" class="form-control" id="descripcion" placeholder="Ej: Almuerzo del menú diario">
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="fecha">Fecha</label>
+                                    <input type="date" class="form-control" id="fecha">
+                                </div>
+
+                                <div style="display: flex; gap: 0.75rem; margin-top: 1.5rem;">
+                                    <button type="submit" id="btn-submit" class="btn" style="margin-top: 0; flex: 2;"><i class="fa-solid fa-plus"></i> Registrar</button>
+                                    <button type="button" id="btn-cancel-edit" class="btn" style="margin-top: 0; flex: 1; display: none; background: rgba(255,255,255,0.05); border: 1px solid var(--card-border); color: var(--text-main); box-shadow: none;">Cancelar</button>
+                                </div>
+                            </form>
+                        </div>
+
+                        <!-- Historial -->
+                        <div class="section-card">
+                            <h2><span><i class="fa-solid fa-list-ul"></i> Historial Reciente</span></h2>
+                            
+                            <!-- Acordeón de Búsqueda Avanzada -->
+                            <div style="margin-bottom: 1.25rem; border: 1px solid var(--card-border); border-radius: 16px; background: rgba(0, 0, 0, 0.2); overflow: hidden;">
+                                <button type="button" id="btn-toggle-search" style="width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.25rem; background: transparent; border: none; color: var(--text-main); font-weight: 600; font-size: 0.9rem; cursor: pointer; transition: background 0.2s ease;">
+                                    <span><i class="fa-solid fa-magnifying-glass" style="color: var(--primary); margin-right: 0.5rem;"></i> Búsqueda Avanzada / Filtros RAG</span>
+                                    <i class="fa-solid fa-chevron-down" id="search-chevron" style="transition: transform 0.3s ease; font-size: 0.8rem; color: var(--text-muted);"></i>
+                                </button>
+                                
+                                <div id="search-filters-container" style="display: none; padding: 1.25rem; border-top: 1px solid var(--card-border); animation: slideUp 0.3s ease;">
+                                    <form id="rag-search-form" style="display: grid; grid-template-columns: 1fr; gap: 1rem;">
+                                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem;">
+                                            <div class="form-group" style="margin-bottom: 0;">
+                                                <label for="search-fecha-inicio">Desde</label>
+                                                <input type="date" class="form-control" id="search-fecha-inicio">
+                                            </div>
+                                            <div class="form-group" style="margin-bottom: 0;">
+                                                <label for="search-fecha-fin">Hasta</label>
+                                                <input type="date" class="form-control" id="search-fecha-fin">
+                                            </div>
+                                        </div>
+                                        
+                                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem;">
+                                            <div class="form-group" style="margin-bottom: 0;">
+                                                <label for="search-monto-min">Monto Mínimo</label>
+                                                <input type="number" step="0.01" min="0" class="form-control" id="search-monto-min" placeholder="Min">
+                                            </div>
+                                            <div class="form-group" style="margin-bottom: 0;">
+                                                <label for="search-monto-max">Monto Máximo</label>
+                                                <input type="number" step="0.01" min="0" class="form-control" id="search-monto-max" placeholder="Max">
+                                            </div>
+                                        </div>
+                                        
+                                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem;">
+                                            <div class="form-group" style="margin-bottom: 0;">
+                                                <label for="search-categoria">Categoría</label>
+                                                <select class="form-control" id="search-categoria">
+                                                    <option value="">Todas</option>
+                                                    <option value="Comida">Comida 🍔</option>
+                                                    <option value="Transporte">Transporte 🚗</option>
+                                                    <option value="Sueldo">Sueldo / Ingreso 💰</option>
+                                                    <option value="Hogar">Servicios / Hogar 🏠</option>
+                                                    <option value="Entretenimiento">Diversión 🍿</option>
+                                                    <option value="Otros">Otros ⚙️</option>
+                                                </select>
+                                            </div>
+                                            <div class="form-group" style="margin-bottom: 0;">
+                                                <label for="search-tipo">Tipo</label>
+                                                <select class="form-control" id="search-tipo">
+                                                    <option value="">Todos</option>
+                                                    <option value="egreso">Egreso (-)</option>
+                                                    <option value="ingreso">Ingreso (+)</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        
+                                        <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem;">
+                                            <button type="submit" id="btn-search-submit" class="btn" style="flex: 2; margin-top: 0; padding: 0.75rem; font-size: 0.9rem;">
+                                                <i class="fa-solid fa-filter"></i> Filtrar
+                                            </button>
+                                            <button type="button" id="btn-search-clear" class="btn" style="flex: 1; margin-top: 0; padding: 0.75rem; font-size: 0.9rem; background: rgba(255,255,255,0.05); border: 1px solid var(--card-border); color: var(--text-main); box-shadow: none;">
+                                                Limpiar
+                                            </button>
+                                        </div>
+                                    </form>
                                 </div>
                             </div>
-                            
-                            <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem;">
-                                <button type="submit" id="btn-search-submit" class="btn" style="flex: 2; margin-top: 0; padding: 0.75rem; font-size: 0.9rem;">
-                                    <i class="fa-solid fa-filter"></i> Filtrar
-                                </button>
-                                <button type="button" id="btn-search-clear" class="btn" style="flex: 1; margin-top: 0; padding: 0.75rem; font-size: 0.9rem; background: rgba(255,255,255,0.05); border: 1px solid var(--card-border); color: var(--text-main); box-shadow: none;">
-                                    Limpiar
-                                </button>
+
+                            <div class="transactions-list" id="transactions-container">
+                                <div class="skeleton-item"></div>
+                                <div class="skeleton-item" style="margin-top: 0.5rem;"></div>
+                                <div class="skeleton-item" style="margin-top: 0.5rem;"></div>
                             </div>
-                        </form>
-                    </div>
-                </div>
-
-                <div class="transactions-list" id="transactions-container">
-                    <div class="skeleton-item"></div>
-                    <div class="skeleton-item" style="margin-top: 0.5rem;"></div>
-                    <div class="skeleton-item" style="margin-top: 0.5rem;"></div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Sección de Deudas y Recordatorios -->
-        <div class="main-grid" style="margin-top: 1.5rem; margin-bottom: 2.5rem;">
-            <!-- Deudas -->
-            <div class="section-card">
-                <h2><span><i class="fa-solid fa-hand-holding-dollar"></i> Cuentas y Deudas</span></h2>
-                <form id="debt-form" style="margin-bottom: 1.5rem;">
-                    <div class="form-group">
-                        <label for="debt-persona">Persona</label>
-                        <input type="text" class="form-control" id="debt-persona" placeholder="Ej: Carlos" required>
-                    </div>
-                    <div style="display: grid; grid-template-columns: 1fr 120px; gap: 0.75rem; margin-bottom: 1.25rem;">
-                        <div class="form-group" style="margin-bottom: 0;">
-                            <label for="debt-monto">Monto</label>
-                            <input type="number" step="0.01" min="0.01" class="form-control" id="debt-monto" placeholder="Ej: 50.00" required>
-                        </div>
-                        <div class="form-group" style="margin-bottom: 0;">
-                            <label for="debt-tipo">Tipo</label>
-                            <select class="form-control" id="debt-tipo" required>
-                                <option value="debo">Le debo (-)</option>
-                                <option value="me_deben">Me debe (+)</option>
-                            </select>
                         </div>
                     </div>
-                    <div class="form-group">
-                        <label for="debt-desc">Detalle (Opcional)</label>
-                        <input type="text" class="form-control" id="debt-desc" placeholder="Ej: Préstamo para pasaje">
-                    </div>
-                    <button type="submit" id="btn-debt-submit" class="btn" style="margin-top: 0.5rem;"><i class="fa-solid fa-plus"></i> Registrar Deuda</button>
-                </form>
-                
-                <div class="transactions-list" id="debts-container" style="max-height: 250px;">
-                    <div class="skeleton-item"></div>
-                </div>
-            </div>
+                </section>
 
-            <!-- Recordatorios -->
-            <div class="section-card">
-                <h2><span><i class="fa-solid fa-bell"></i> Recordatorios de Pagos</span></h2>
-                <form id="reminder-form" style="margin-bottom: 1.5rem;">
-                    <div class="form-group">
-                        <label for="reminder-titulo">Asunto / Título</label>
-                        <input type="text" class="form-control" id="reminder-titulo" placeholder="Ej: Pagar servicio de luz" required>
+                <!-- Sección 3: Deudas y Recordatorios -->
+                <section id="sec-debts" class="app-section">
+                    <div class="main-grid">
+                        <!-- Deudas -->
+                        <div class="section-card">
+                            <h2><span><i class="fa-solid fa-hand-holding-dollar"></i> Cuentas y Deudas</span></h2>
+                            <form id="debt-form" style="margin-bottom: 1.5rem;">
+                                <div class="form-group">
+                                    <label for="debt-persona">Persona</label>
+                                    <input type="text" class="form-control" id="debt-persona" placeholder="Ej: Carlos" required>
+                                </div>
+                                <div style="display: grid; grid-template-columns: 1fr 120px; gap: 0.75rem; margin-bottom: 1.25rem;">
+                                    <div class="form-group" style="margin-bottom: 0;">
+                                        <label for="debt-monto">Monto</label>
+                                        <input type="number" step="0.01" min="0.01" class="form-control" id="debt-monto" placeholder="Ej: 50.00" required>
+                                    </div>
+                                    <div class="form-group" style="margin-bottom: 0;">
+                                        <label for="debt-tipo">Tipo</label>
+                                        <select class="form-control" id="debt-tipo" required>
+                                            <option value="debo">Le debo (-)</option>
+                                            <option value="me_deben">Me debe (+)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="form-group">
+                                    <label for="debt-desc">Detalle (Opcional)</label>
+                                    <input type="text" class="form-control" id="debt-desc" placeholder="Ej: Préstamo para pasaje">
+                                </div>
+                                <button type="submit" id="btn-debt-submit" class="btn" style="margin-top: 0.5rem;"><i class="fa-solid fa-plus"></i> Registrar Deuda</button>
+                            </form>
+                            
+                            <div class="transactions-list" id="debts-container" style="max-height: 280px;">
+                                <div class="skeleton-item"></div>
+                            </div>
+                        </div>
+
+                        <!-- Recordatorios -->
+                        <div class="section-card">
+                            <h2><span><i class="fa-solid fa-bell"></i> Recordatorios de Pagos</span></h2>
+                            <form id="reminder-form" style="margin-bottom: 1.5rem;">
+                                <div class="form-group">
+                                    <label for="reminder-titulo">Asunto / Título</label>
+                                    <input type="text" class="form-control" id="reminder-titulo" placeholder="Ej: Pagar servicio de luz" required>
+                                </div>
+                                <div class="form-group">
+                                    <label for="reminder-fecha">Fecha Límite</label>
+                                    <input type="date" class="form-control" id="reminder-fecha" required>
+                                </div>
+                                <div class="form-group">
+                                    <label for="reminder-desc">Notas (Opcional)</label>
+                                    <input type="text" class="form-control" id="reminder-desc" placeholder="Ej: Código de cliente 1234">
+                                </div>
+                                <button type="submit" id="btn-reminder-submit" class="btn" style="margin-top: 0.5rem;"><i class="fa-solid fa-plus"></i> Guardar Recordatorio</button>
+                            </form>
+                            
+                            <div class="transactions-list" id="reminders-container" style="max-height: 280px;">
+                                <div class="skeleton-item"></div>
+                            </div>
+                        </div>
                     </div>
-                    <div class="form-group">
-                        <label for="reminder-fecha">Fecha Límite</label>
-                        <input type="date" class="form-control" id="reminder-fecha" required>
+                </section>
+
+                <!-- Sección 4: Telegram e IA -->
+                <section id="sec-assistant" class="app-section">
+                    <div class="main-grid">
+                        <!-- Telegram -->
+                        <div class="section-card">
+                            <h2><span><i class="fa-brands fa-telegram" style="color:#229ED9; font-size:1.2rem;"></i> Vincular Telegram 🤖</span></h2>
+                            <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 1.25rem;">
+                                ¡Controla tus finanzas enviando mensajes de texto o notas de voz a tu asistente inteligente en Telegram!
+                            </p>
+                            
+                            <!-- Botones -->
+                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                                <button id="btn-telegram-code" class="btn" style="flex: 1; min-width: 140px; background:#229ED9; box-shadow:0 4px 15px rgba(34,158,217,0.3); margin-top:0;">
+                                    <i class="fa-solid fa-key"></i> Generar Código
+                                </button>
+                                <a href="https://t.me/finanzaslima_bot" target="_blank" class="btn" style="flex: 1; min-width: 140px; background: rgba(34,158,217,0.1); border: 1px solid rgba(34,158,217,0.3); color: #229ED9; box-shadow: none; margin-top:0; text-decoration:none; display:inline-flex; justify-content:center; align-items:center;">
+                                    <i class="fa-brands fa-telegram"></i> Ir al Bot
+                                </a>
+                            </div>
+
+                            <!-- Código de Vinculación -->
+                            <div id="telegram-code-display" style="display:none; margin-top:1.25rem; text-align:center; padding:1.2rem; background:rgba(34, 158, 217, 0.05); border-radius:18px; border:1px dashed rgba(34, 158, 217, 0.3);">
+                                <span style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:0.25rem;">Código de Vinculación:</span>
+                                <strong id="telegram-code-text" style="font-size:1.8rem; letter-spacing:4px; color:#229ED9; display:block; margin-bottom:0.75rem;">------</strong>
+                                
+                                <p style="font-size:0.78rem; color:var(--text-muted); margin-bottom:0.75rem; line-height:1.4;">
+                                    Envía el código al bot de Telegram, o haz clic en el siguiente botón para vincular de forma automática:
+                                </p>
+                                
+                                <a id="btn-telegram-deeplink" href="https://t.me/finanzaslima_bot" target="_blank" class="btn" style="background:#10b981; box-shadow:0 4px 15px rgba(16,185,129,0.3); margin-top:0.25rem; text-decoration:none; display:inline-flex; width:100%; padding:0.75rem; font-size:0.9rem; justify-content:center; align-items:center; border-radius:12px; font-weight:600;">
+                                    <i class="fa-solid fa-bolt"></i> Vincular en 1 Clic
+                                </a>
+                            </div>
+                        </div>
+
+                        <!-- Escáner de Recibos con IA -->
+                        <div class="section-card">
+                            <h2><span><i class="fa-solid fa-camera"></i> Escáner de Recibos con IA 📸</span></h2>
+                            <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 1.25rem;">
+                                Sube una foto de tu boleta, ticket o recibo físico. Nuestro cerebro **Gemini 3.1 Flash Lite** extraerá el comercio, fecha, total y registrará el gasto en 1 segundo.
+                            </p>
+                            <div id="drop-zone" style="border: 2px dashed rgba(139, 92, 246, 0.3); border-radius: 18px; padding: 2rem 1.5rem; text-align: center; cursor: pointer; background: rgba(139, 92, 246, 0.02); transition: all 0.3s ease; position: relative;">
+                                <input type="file" id="receipt-file" accept="image/*" style="display: none;">
+                                <div id="drop-zone-content">
+                                    <i class="fa-solid fa-cloud-arrow-up" style="font-size: 2.2rem; color: var(--primary); margin-bottom: 0.75rem; text-shadow: 0 0 10px var(--primary-glow);"></i>
+                                    <strong style="display: block; font-size: 0.9rem; margin-bottom: 0.25rem;">Arrastra tu recibo aquí</strong>
+                                    <span style="font-size: 0.75rem; color: var(--text-muted);">o haz clic para explorar tus archivos</span>
+                                </div>
+                                <div id="drop-zone-loading" style="display: none;">
+                                    <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 2.2rem; color: var(--primary); margin-bottom: 0.75rem;"></i>
+                                    <strong style="display: block; font-size: 0.9rem; margin-bottom: 0.25rem;">Analizando con Gemini...</strong>
+                                    <span style="font-size: 0.75rem; color: var(--text-muted);">Leyendo comercio, montos y categoría...</span>
+                                </div>
+                            </div>
+                        </div>
                     </div>
-                    <div class="form-group">
-                        <label for="reminder-desc">Notas (Opcional)</label>
-                        <input type="text" class="form-control" id="reminder-desc" placeholder="Ej: Código de cliente 1234">
-                    </div>
-                    <button type="submit" id="btn-reminder-submit" class="btn" style="margin-top: 0.5rem;"><i class="fa-solid fa-plus"></i> Guardar Recordatorio</button>
-                </form>
-                
-                <div class="transactions-list" id="reminders-container" style="max-height: 250px;">
-                    <div class="skeleton-item"></div>
-                </div>
-            </div>
+                </section>
+            </main>
         </div>
     </div>
 
@@ -989,6 +1189,41 @@
         let todasLasTransacciones = [];
         let barChart = null;
         let lineChart = null;
+
+        // Lógica de Pestañas/Navegación del Sidebar
+        document.addEventListener("DOMContentLoaded", () => {
+            const sidebarButtons = document.querySelectorAll(".sidebar-menu-btn");
+            const appSections = document.querySelectorAll(".app-section");
+            const pageTitle = document.getElementById("page-title");
+
+            sidebarButtons.forEach(btn => {
+                btn.addEventListener("click", () => {
+                    const targetSectionId = btn.getAttribute("data-section");
+                    const targetTitle = btn.getAttribute("data-title");
+
+                    // Activar botón del Sidebar
+                    sidebarButtons.forEach(b => b.classList.remove("active"));
+                    btn.classList.add("active");
+
+                    // Activar sección
+                    appSections.forEach(sec => sec.classList.remove("active"));
+                    const activeSec = document.getElementById(targetSectionId);
+                    if (activeSec) {
+                        activeSec.classList.add("active");
+                    }
+
+                    // Cambiar título del header
+                    if (pageTitle && targetTitle) {
+                        pageTitle.innerText = targetTitle;
+                    }
+
+                    // Ajustar resize de ApexCharts para evitar bugs visuales
+                    setTimeout(() => {
+                        window.dispatchEvent(new Event('resize'));
+                    }, 50);
+                });
+            });
+        });
 
         // Inicializar Gráficos Premium de ApexCharts
         function inicializarGraficos() {
