@@ -24,3 +24,6 @@ run_local.py
 task.md
 implementation_plan.md
 walkthrough*.md
+.adk/
+.adk
+*.db

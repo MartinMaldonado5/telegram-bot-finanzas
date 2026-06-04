@@ -14,10 +14,13 @@ El proyecto **Control de Finanzas Inteligente** está construido sobre tecnolog�
 
 ## 2. Inteligencia Artificial y Procesamiento de Voz
 
+*   **Google ADK (Agent Development Kit - `google-adk` v2.1.0)**:
+    *   **Función**: Proporciona el framework oficial de Google para construir y ejecutar arquitecturas de agentes autónomos y multi-agente en Python.
+    *   **Implementación**: Define la jerarquía de orquestador (`CoordinatorAgent`) y sub-agentes cognitivos con control de estado y sesiones en memoria (`InMemorySessionService`).
 *   **Google GenAI SDK (`google-genai`)**:
-    *   **Función**: Migrado del uso de llamadas REST crudas al nuevo SDK oficial de Google GenAI.
-    *   **Procesamiento de Intenciones**: Se utiliza el modelo premium de alto rendimiento **Gemini 1.5/3.1 Flash-Lite** con soporte nativo de **Function Calling** (herramientas estructuradas).
-    *   **Optimización Multimodal**: Para notas de voz, el bot descarga el audio desde los servidores de Telegram (`.oga`/`.ogg`) y lo envía directamente a Gemini utilizando `types.Part.from_bytes()`. Esto elimina por completo la necesidad de instalar bibliotecas pesadas de procesamiento de audio local (FFmpeg o APIs secundarias de Speech-to-Text de Google Cloud en el contenedor), manteniendo la imagen Docker ultra ligera (~200MB de ahorro) y el consumo de RAM mínimo.
+    *   **Función**: Utilizado por ADK para la comunicación de bajo nivel con la API oficial de Gemini.
+    *   **Procesamiento de Intenciones**: Se utiliza el modelo premium de alto rendimiento **Gemini 3.1 Flash-Lite** con soporte nativo de **Function Calling** (herramientas estructuradas).
+    *   **Optimización Multimodal**: Para notas de voz, fotos de boletas y PDFs, el bot descarga el archivo y lo envía directamente como bytes en un objeto `Part`. Esto elimina la necesidad de bibliotecas de audio locales (FFmpeg) o APIs secundarias de Speech-to-Text, manteniendo la imagen Docker ligera (~200MB) y el consumo de RAM bajo.
 
 ---
 

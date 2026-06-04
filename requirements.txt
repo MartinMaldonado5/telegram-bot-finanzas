@@ -7,3 +7,4 @@ google-genai
 httpx
 google-cloud-pubsub
 python-multipart
+google-adk

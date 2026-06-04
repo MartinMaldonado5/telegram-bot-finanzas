@@ -16,40 +16,38 @@ sequenceDiagram
     participant Webhook as Cloud Run Webhook (/telegram-webhook)
     participant PubSub as Google Cloud Pub/Sub
     participant Worker as Cloud Run Worker (/telegram-webhook-worker)
-    participant Gemini as Google GenAI SDK (3.1 Flash-Lite)
+    participant ADK as Google ADK Runner (CoordinatorAgent)
+    participant SubAgent as Sub-Agentes Especializados (Transaction, Balance, etc)
     participant DB as Firestore Database
+    participant Critic as Agente Crítico (Auditoría)
     participant Web as Panel Web (Firebase Auth + JS SDK)
 
-    Usuario->>Telegram: Envía mensaje (Texto o Nota de Voz)
+    Usuario->>Telegram: Envía mensaje (Texto, Voz, Foto o PDF)
     Telegram->>Webhook: Envía Webhook (HTTPS POST)
     Webhook->>Telegram: Envía acción "typing..." (Feedback instantáneo <10ms)
     Webhook->>PubSub: Publica mensaje en Tópico asíncronamente (PublisherClient + asyncio.to_thread)
-    Webhook-->>Telegram: Responde HTTP 200 OK (Evita timeouts de Telegram)
+    Webhook-->>Telegram: Responde HTTP 200 OK (Evita timeouts)
     
     PubSub->>Worker: Entrega mensaje (Push Subscription segura con cabecera X-Webhook-Secret)
     
     rect rgb(13, 20, 38)
-        note right of Worker: Procesamiento asíncrono en segundo plano
-        Worker->>DB: Carga resumen consolidado general en O(1)
-        alt El mensaje es una Nota de Voz (Audio)
-            Worker->>Telegram: Descarga audio (.oga / .ogg)
-            Worker->>Gemini: Envía audio directamente a Gemini (Procesamiento Multimodal nativo)
-        else Mensaje de Texto normal
-            Worker->>Gemini: Envía prompt de sistema + historial + mensaje
-        end
-        Gemini-->>Worker: Resuelve intención y llama a la Herramienta (Function Calling estructurado)
-        
-        Worker->>DB: Ejecuta consulta o actualización en Firestore (Optimización O(1))
-        DB-->>Worker: Retorna datos consolidados requeridos
-        Worker-->>Worker: Genera mensaje final usando Plantillas Locales (Bypass de 2da llamada a Gemini)
+        note right of Worker: Procesamiento asíncrono multi-agente
+        Worker->>ADK: Inicializa sesión en memoria e inyecta historial + nuevo mensaje
+        ADK->>SubAgent: Deriva de forma inteligente según la intención del usuario
+        SubAgent->>DB: Ejecuta herramienta (Firestore / APIs externas)
+        DB-->>SubAgent: Retorna resultado estructurado
+        SubAgent-->>ADK: Entrega respuesta parcial
+        ADK->>Critic: Envía respuesta consolidada para evaluar calidad y completitud
+        Critic-->>ADK: Aprueba o sugiere corrección (Si hay corrección, ADK re-ejecuta)
     end
     
+    ADK-->>Worker: Retorna respuesta final sanitizada
     Worker->>Telegram: Envía respuesta final formateada (Markdown + Emojis)
     
     rect rgb(20, 35, 30)
         note right of Web: Sincronización Reactiva en Tiempo Real
         DB-->>Web: Sincronización automática dúplex vía WebSocket (onSnapshot)
-        Web-->>Usuario: Visualiza cambios reflejados al instante en el dashboard con animación suave
+        Web-->>Usuario: Visualiza cambios reflejados al instante en el dashboard
     end
 ```
 
@@ -67,17 +65,22 @@ sequenceDiagram
 *   **Implementación Premium**: Migrado al **SDK Oficial `google-cloud-pubsub`** utilizando el método `publish()` del `PublisherClient`. Se ejecuta de forma asíncrona mediante `asyncio.to_thread` para evitar bloquear el bucle de eventos principal (Event Loop) de FastAPI.
 
 ### C. Worker Processor Seguro (`/telegram-webhook-worker`)
-*   **Función**: Procesa el mensaje consumido desde la suscripción push de Pub/Sub. Realiza el procesamiento multimodal, interactúa con Gemini para deducir la intención, ejecuta la lógica de base de datos y responde al usuario.
-*   **Mejora de Seguridad (Cabecera `X-Webhook-Secret`)**: Anteriormente, el token secreto de seguridad se enviaba en la ruta de la URL (`/telegram-webhook-worker/{secret}`), lo que provocaba que el secreto se registrara en texto plano en los logs de la infraestructura (proxies, load balancers, etc.). Ahora se ha migrado a un endpoint seguro `/telegram-webhook-worker` que valida el secreto en los encabezados HTTP a través de la cabecera `X-Webhook-Secret`. Se mantiene temporalmente el endpoint legado marcado como obsoleto (*deprecated*) para evitar interrupciones de tráfico durante la transición de suscripción.
+*   **Función**: Procesa el mensaje consumido desde la suscripción push de Pub/Sub. Realiza el procesamiento multimodal, interactúa con la arquitectura de agentes de Google ADK para orquestar la petición, ejecuta la lógica de base de datos y responde al usuario.
+*   **Mejora de Seguridad (Cabecera `X-Webhook-Secret`)**: El token secreto de seguridad se valida en los encabezados HTTP a través de la cabecera `X-Webhook-Secret`, evitando registrar secretos en las URLs públicas de los logs de infraestructura.
 
 ### D. Sincronización Reactiva en el Cliente (Firestore WebSockets)
 *   **Antes**: El frontend realizaba peticiones repetitivas de sondeo corto (Short Polling) cada 3 segundos hacia el servidor para actualizar el panel web. Esto generaba una carga excesiva en el servidor, latencia en la UI y altos costos de lectura en Firestore.
 *   **Ahora**: Se eliminó por completo el sondeo HTTP del cliente. Se implementó una **conexión dúplex nativa por WebSockets** utilizando el SDK Web de Firebase (`onSnapshot`). Cuando se registra una transacción (ya sea desde el Bot de Telegram o la Web), Firestore propaga el cambio instantáneamente en milisegundos. El navegador realiza los cálculos de agregación (ingresos, egresos, balance neto) y muestra notificaciones flotantes premium (*toasts*) sin recargar ni realizar peticiones HTTP adicionales.
 
-### E. Procesamiento Multimodal y de IA sin Dependencias Pesadas
-*   **Audio**: Se aprovecha la capacidad multimodal nativa de **Gemini 3.1 Flash-Lite** a través del SDK Oficial `google-genai` (`genai.Client`). En lugar de utilizar dependencias locales pesadas (como FFmpeg para conversión o Speech-to-Text de GCP por separado para transcripción), el bot descarga el archivo de voz y lo envía directamente como bytes de audio a la API de Gemini, ahorrando CPU, RAM y reduciendo el tamaño de la imagen Docker final en ~200MB.
-*   **Visión / OCR Multimodal (Escáner de Recibos)**: Los usuarios pueden subir fotos de boletas, tickets o facturas físicas en la Web y en Telegram. En Telegram, el worker descarga la imagen en alta calidad y la envía a Gemini 3.1 Flash-Lite. En la Web, el backend expone el endpoint `/transacciones/escanear-recibo` que recibe la imagen y la procesa con Gemini utilizando **Structured Outputs** (`response_schema` con un esquema Pydantic `ExtractedTransaction`) para extraer el comercio, la fecha, la categoría y el total de forma 100% estructurada, registrándolo en un solo paso.
-*   **Bypass de Segunda Llamada**: Gemini identifica la herramienta -> El backend la ejecuta -> **El backend usa un sistema de Plantillas (Templates) directas en código para construir instantáneamente la respuesta formateada con Markdown y Emojis** -> El bot responde. Esto reduce la latencia en más de un 70% (<0.5s de procesamiento final).
+### E. Procesamiento Multimodal y Orquestación Multi-Agente (Google ADK)
+*   **Orquestador Principal (`CoordinatorAgent`)**: Evalúa la consulta del usuario y la delega dinámicamente a uno de los 4 sub-agentes especialistas según corresponda. Esto aísla las responsabilidades del LLM y reduce los fallos de contexto.
+*   **Sub-Agentes Especializados**:
+    1.  `TransactionAgent`: Gestiona transacciones financieras, carga de fotos/PDFs (OCR con Gemini) y notas de voz.
+    2.  `FinancialSummaryAgent`: Gestiona reportes, filtros avanzados, saldo neto y herramientas de consistencia de base de datos.
+    3.  `DebtsAndRemindersAgent`: Registra y lista deudas (debo / me deben) y recordatorios de pago futuros.
+    4.  `GeneralSupportAgent`: Resuelve dudas del sistema, calcula fechas relativas y consulta tipo de cambio.
+*   **Procesamiento de Audio y OCR**: Se aprovecha la capacidad multimodal nativa de **Gemini 3.1 Flash-Lite** a través del SDK Oficial `google-genai` (`genai.Client`) pasando los bytes del archivo directamente como un `Part` al Runner de ADK. Esto elimina la necesidad de dependencias locales pesadas (como FFmpeg) y reduce el tamaño de la imagen Docker en ~200MB.
+*   **Agente Crítico (Auditoría en Calidad)**: Antes de entregar la respuesta al usuario, el `CoordinatorAgent` la deriva a un **Agente Crítico de Auditoría**. Éste evalúa la respuesta propuesta mediante un JSON estructurado y, si detecta omisiones, solicita correcciones inmediatas a los subagentes ejecutores antes de retornar el mensaje definitivo a Telegram.
 
 ### F. RAG Financiero y Motor de Búsqueda Avanzada Multivariable
 *   **Desafío en Firestore**: Realizar consultas complejas por múltiples campos opcionales en Firestore (ej: rango de fechas, montos máximos/mínimos, categorías y tipos simultáneamente) requiere la creación de decenas de índices compuestos manuales en GCP. Si falta un índice compuesto, Firestore arroja una excepción fatal, provocando fallas críticas de disponibilidad.

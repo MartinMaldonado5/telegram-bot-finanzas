@@ -11,7 +11,7 @@ La base de datos se estructura en una colección raíz (`usuarios`), documentos 
 ```
 /usuarios (Colección Raíz)
    └── [UID del Usuario] (Documento de identificación de Firebase Auth)
-          ├── username: "Martin"
+          ├── displayName: "Martin"
           ├── telegram_chat_id: 123456789 (Asociación para el bot de Telegram)
           │
           ├── /transacciones (Subcolección)
@@ -21,13 +21,30 @@ La base de datos se estructura en una colección raíz (`usuarios`), documentos 
           │             ├── categoria: "Comida" / "Transporte" / "Sueldo" / "Hogar" / "Entretenimiento" / "Otros" (String)
           │             ├── descripcion: "Almuerzo ejecutivo" (String)
           │             ├── fecha: "2026-06-01" (String en formato YYYY-MM-DD para consultas ordenables)
-          │             └── creado_en: 2026-06-01T14:00:00Z (Timestamp)
+          │             └── fecha_registro: "2026-06-01T14:00:00.000" (ISO String)
           │
           ├── /chat_history (Subcolección - Memoria del Bot de Telegram)
           │      └── [Message_ID] (ID Autogenerado ordenado por tiempo)
           │             ├── role: "user" / "model" (String)
           │             ├── text: "Añade un gasto de 20 soles" (String)
           │             └── timestamp: 2026-06-01T14:00:00Z (Timestamp)
+          │
+          ├── /deudas (Subcolección - Cuentas por cobrar y deudas activas)
+          │      └── [Debt_ID] (ID Autogenerado)
+          │             ├── persona: "Carlos" (String)
+          │             ├── monto: 50.0 (Float)
+          │             ├── tipo: "debo" / "me_deben" (String)
+          │             ├── descripcion: "Préstamo almuerzo" (String)
+          │             ├── activo: true (Boolean)
+          │             └── fecha_registro: "2026-06-01T14:00:00.000" (ISO String)
+          │
+          ├── /recordatorios (Subcolección - Recordatorios de pagos futuros)
+          │      └── [Reminder_ID] (ID Autogenerado)
+          │             ├── titulo: "Pagar el internet" (String)
+          │             ├── fecha: "2026-06-15" (String YYYY-MM-DD)
+          │             ├── descripcion: "Servicio de Claro" (String)
+          │             ├── activo: true (Boolean)
+          │             └── fecha_registro: "2026-06-01T14:00:00.000" (ISO String)
           │
           └── /resumen (Subcolección - Acumulados Generales y Categóricos O(1))
                  └── general (Documento único consolidado)

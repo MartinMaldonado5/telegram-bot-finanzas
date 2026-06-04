@@ -78,8 +78,8 @@ gcloud run deploy control-finanzas \
 > `"--set-env-vars GEMINI_API_KEY=...,TELEGRAM_BOT_TOKEN=..."`
 > Si no se usan las comillas, PowerShell puede interpretar la coma como un separador de parámetros de comando y concatenar incorrectamente la clave de Telegram al valor de Gemini como un único string. Esto provocará que falte la variable `TELEGRAM_BOT_TOKEN` y generará un error `401 Unauthorized` en el worker.
 
-### Paso 4: Crear la Suscripción Push Segura en Pub/Sub (Worker Fix)
-Para proteger el endpoint del worker e impedir que terceros envíen peticiones maliciosas, el backend implementa una validación por **Ruta con Token Secreto**. 
+### Paso 4: Crear la Suscripción Push Segura en Pub/Sub (Worker Security)
+Para proteger el endpoint del worker e impedir que terceros envíen peticiones maliciosas, el backend implementa una validación mediante la cabecera HTTP **`X-Webhook-Secret`**.
 
 1. **Obtener el token secreto**: El servidor FastAPI autogenera el token secreto calculando el hash SHA-256 del `TELEGRAM_BOT_TOKEN`. Puedes ver el hash generado en los logs de Cloud Run al arrancar el contenedor, o calcularlo localmente en Python:
    ```python
@@ -88,13 +88,15 @@ Para proteger el endpoint del worker e impedir que terceros envíen peticiones m
    ```
    *(Ejemplo de Token Hash: `a1b2c3d4e5...`)*
 
-2. **Crear la Suscripción Push**: Configura una suscripción Push en Pub/Sub para que dirija los mensajes hacia la ruta del worker, inyectando el token en el path:
+2. **Crear la Suscripción Push**: Configura una suscripción Push en Pub/Sub para que dirija los mensajes hacia la ruta del worker, incluyendo la cabecera de autenticación personalizada:
    ```bash
    gcloud pubsub subscriptions create telegram-updates-worker-sub \
      --topic telegram-updates-topic \
-     --push-endpoint="https://control-finanzas-xxxxx.run.app/telegram-webhook-worker/<TU_SECRET_TOKEN_HASH>" \
+     --push-endpoint="https://control-finanzas-xxxxx.run.app/telegram-webhook-worker" \
+     --push-custom-header="X-Webhook-Secret=<TU_SECRET_TOKEN_HASH>" \
      --ack-deadline=60
    ```
+   *(Nota: Se mantiene temporalmente la compatibilidad con el endpoint legado `/telegram-webhook-worker/<TU_SECRET_TOKEN_HASH>` en el código para una transición sin fricciones de los actualizadores push).*
 
 ---
 

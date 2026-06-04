@@ -14,13 +14,14 @@ El ecosistema **Control de Finanzas Inteligente** es altamente escalable. A cont
 *   **Concepto**: En lugar de obligar al usuario a abrir la web para ver gráficos, el bot puede enviar un reporte visual interactivo en el chat.
 *   **Implementación**: Integrar una API liviana de generación de gráficos (como *QuickChart* o *matplotlib*) para renderizar y enviar un gráfico circular de gastos por categoría tras solicitar *"Muestra mi gráfico de este mes"*.
 
-### C. Soporte Multidivisa e Integración de Tipo de Cambio en Tiempo Real
-*   **Concepto**: Soporte impecable para transacciones mixtas en Soles (PEN) y Dólares (USD).
-*   **Funcionamiento**: Consumir una API externa de tipo de cambio diaria. Si el usuario registra *"Gasté 15 dólares en entretenimiento"*, el bot convertirá y registrará automáticamente el equivalente en soles para mantener un balance unificado, o mantendrá cuentas separadas seleccionables.
+### C. Soporte Multidivisa e Integración de Tipo de Cambio (Completado ✅)
+*   **Implementado**: Soporte completo para registrar transacciones en PEN, USD y EUR. Conversión automática e instantánea a la moneda base (Soles) consumiendo tipos de cambio históricos del BCRP (Banco Central de Reserva del Perú) y fallback de Frankfurter, documentando la tasa en la descripción.
 
-### D. Recordatorios Inteligentes y Eventos Programados
-*   **Concepto**: Que el bot recuerde al usuario sobre pagos fijos (suscripciones, alquiler, tarjetas).
-*   **Funcionamiento**: Integrar tareas programadas (como *Cloud Scheduler*) para alertar periódicamente: *"🤖 Hola, recuerda que mañana vence tu recibo de luz (Hogar). ¿Deseas que registre el egreso de S/. 90 ahora?"*.
+### D. Recordatorios de Pago y Deudas (Completado ✅)
+*   **Implementado**: Los usuarios pueden registrar deudas (lo que deben a otros o les deben a ellos) y recordatorios futuros en lenguaje natural. Los agentes administran y listan estos registros en tiempo real en la subcolección correspondiente.
+
+### E. Integración de Gráficos Visuales y QuickChart en Telegram
+*   **Concepto**: Generar reportes gráficos (ApexCharts o matplotlib) y enviarlos directamente como imágenes en el chat de Telegram ante peticiones como *"Muestra mi gráfico de gastos"*.
 
 ---
 
