@@ -12,6 +12,7 @@ from bot.agent import (
     guardar_mensaje_historial,
     descargar_audio_telegram,
     descargar_foto_telegram,
+    descargar_documento_telegram,
     actualizar_ultimo_mensaje_voz_historial,
     enviar_accion_chat_telegram,
     enviar_mensaje_telegram
@@ -70,10 +71,11 @@ async def procesar_webhook_en_segundo_plano(chat_id: int, msg: dict):
         await enviar_mensaje_telegram(chat_id, "🤖 Hola, veo que aún no has vinculado tu cuenta de Telegram con la aplicación web.\n\nEnvía el comando `/vincular` para recibir las instrucciones de 1 minuto.")
         return
 
-    # Si ya está vinculado, procesamos el mensaje normal (texto, voz o foto)
+    # Si ya está vinculado, procesamos el mensaje normal (texto, voz, foto o PDF)
     audio_bytes = None
     mime_type = None
     foto_bytes = None
+    pdf_bytes = None
     texto_usuario = ""
 
     uid = user_info["uid"]
@@ -93,6 +95,26 @@ async def procesar_webhook_en_segundo_plano(chat_id: int, msg: dict):
         hist_text = f"[Foto de recibo] {caption}".strip() if caption else "[Foto de recibo]"
         await guardar_mensaje_historial(uid, "user", hist_text)
         texto_usuario = caption
+    elif "document" in msg:
+        doc = msg["document"]
+        mime = doc.get("mime_type", "")
+        file_name = doc.get("file_name", "documento.pdf")
+        
+        if mime == "application/pdf" or file_name.lower().endswith(".pdf"):
+            file_id = doc["file_id"]
+            await enviar_mensaje_telegram(chat_id, "📄 _Analizando el documento PDF..._")
+            await enviar_accion_chat_telegram(chat_id, "typing")
+            
+            pdf_bytes = await descargar_documento_telegram(file_id)
+            if not pdf_bytes:
+                await enviar_mensaje_telegram(chat_id, "⚠️ No logré descargar el archivo PDF. Por favor intenta de nuevo.")
+                return
+                
+            await guardar_mensaje_historial(uid, "user", f"[Documento PDF: {file_name}]")
+            texto_usuario = ""
+        else:
+            await enviar_mensaje_telegram(chat_id, "🤖 Por el momento solo puedo procesar documentos PDF. Envía tu comprobante o boleta en formato PDF.")
+            return
     elif "voice" in msg:
         file_id = msg["voice"]["file_id"]
         await enviar_mensaje_telegram(chat_id, "🎙️ _Escuchando nota de voz..._")
@@ -110,12 +132,12 @@ async def procesar_webhook_en_segundo_plano(chat_id: int, msg: dict):
         texto_usuario = msg["text"]
         await guardar_mensaje_historial(uid, "user", texto_usuario)
     else:
-        await enviar_mensaje_telegram(chat_id, "🤖 Por el momento solo puedo entender tus mensajes de texto, fotos de recibos y notas de voz.")
+        await enviar_mensaje_telegram(chat_id, "🤖 Por el momento solo puedo entender tus mensajes de texto, fotos de recibos, documentos PDF y notas de voz.")
         return
 
     await enviar_accion_chat_telegram(chat_id, "typing")
         
-    respuesta_agente = await procesar_agente_inteligente(chat_id, texto_usuario, uid, nombre_usuario, audio_bytes, mime_type, foto_bytes)
+    respuesta_agente = await procesar_agente_inteligente(chat_id, texto_usuario, uid, nombre_usuario, audio_bytes, mime_type, foto_bytes, pdf_bytes)
     
     if audio_bytes and mime_type:
         transcripcion = ""

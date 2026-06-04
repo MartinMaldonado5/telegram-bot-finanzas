@@ -190,6 +190,27 @@ async def descargar_foto_telegram(file_id: str) -> Optional[bytes]:
         logger.error(f"Error al descargar foto de Telegram: {e}")
         return None
 
+async def descargar_documento_telegram(file_id: str) -> Optional[bytes]:
+    try:
+        res = await http_client.get(f"{settings.telegram_api_url}/getFile", params={"file_id": file_id})
+        if res.status_code != 200:
+            return None
+        file_data = res.json()
+        if not file_data.get("ok"):
+            return None
+        file_path = file_data["result"]["file_path"]
+        
+        # Descargar archivo binario
+        doc_url = f"https://api.telegram.org/file/bot{settings.telegram_bot_token}/{file_path}"
+        doc_res = await http_client.get(doc_url)
+        if doc_res.status_code != 200:
+            return None
+            
+        return doc_res.content
+    except Exception as e:
+        logger.error(f"Error al descargar documento de Telegram: {e}")
+        return None
+
 async def actualizar_ultimo_mensaje_voz_historial(uid: str, texto_transcrito: str):
     if not db:
         return
@@ -245,7 +266,7 @@ async def enviar_mensaje_telegram(chat_id: int, texto: str):
     except Exception as e:
         logger.error(f"Error al enviar mensaje a Telegram: {e}")
 
-async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str, nombre_usuario: str, audio_bytes: bytes = None, mime_type: str = None, foto_bytes: bytes = None) -> str:
+async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str, nombre_usuario: str, audio_bytes: bytes = None, mime_type: str = None, foto_bytes: bytes = None, pdf_bytes: bytes = None) -> str:
     t0 = time.time()
     
     # Instanciar las herramientas asociadas al contexto de sesión actual
@@ -503,6 +524,29 @@ async def procesar_agente_inteligente(chat_id: int, texto_usuario: str, uid: str
             historial.append({
                 "role": "user",
                 "parts": [foto_part, instruction_part]
+            })
+    # Si hay un PDF, inyectamos los bytes del PDF
+    elif pdf_bytes:
+        pdf_part = types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf")
+        instruction_part = types.Part.from_text(text=(
+            "Analiza este documento PDF de tu compra o boleta. "
+            "Deduce el comercio, la fecha (si no la ves usa hoy), el monto total pagado, y la categoría adecuada (Comida, Transporte, Sueldo, Hogar, Entretenimiento, Otros). "
+            "Luego, registra esta transacción llamando de inmediato a la herramienta 'registrar_transaccion' con los valores correspondientes. "
+            "En tu respuesta en texto para el usuario, comienza SIEMPRE con una línea que empiece con '📝 Leí el documento PDF: ...' detallando de forma amigable y motivadora lo que lograste detectar."
+        ))
+        
+        inyectado = False
+        if historial:
+            for i in range(len(historial) - 1, -1, -1):
+                if historial[i]["role"] == "user":
+                    historial[i]["parts"] = [pdf_part, instruction_part]
+                    inyectado = True
+                    break
+        
+        if not inyectado:
+            historial.append({
+                "role": "user",
+                "parts": [pdf_part, instruction_part]
             })
     # Si hay audio, inyectamos los bytes de audio
     elif audio_bytes and mime_type:
