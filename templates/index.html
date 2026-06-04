@@ -583,6 +583,20 @@
         @keyframes slideIn { from { opacity: 0; transform: translateX(50px); } to { opacity: 1; transform: translateX(0); } }
         @keyframes slideUp { from { opacity: 0; transform: translateY(15px); } to { opacity: 1; transform: translateY(0); } }
         @keyframes loading-skeleton { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+        .btn-edit-item {
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            cursor: pointer;
+            font-size: 0.9rem;
+            padding: 0.4rem;
+            border-radius: 8px;
+            transition: all 0.2s ease;
+        }
+        .btn-edit-item:hover {
+            color: var(--primary);
+            background: rgba(139, 92, 246, 0.08);
+        }
     </style>
 </head>
 <body>
@@ -679,8 +693,8 @@
         <!-- Contenido Principal -->
         <div class="main-grid">
             <!-- Formulario -->
-            <div class="section-card">
-                <h2><span><i class="fa-solid fa-money-bill-transfer"></i> Nueva Transacción</span></h2>
+            <div class="section-card" id="finance-form-card">
+                <h2><span><i class="fa-solid fa-money-bill-transfer"></i> <span id="form-title">Nueva Transacción</span></span></h2>
                 <form id="finance-form">
                     <div style="display: grid; grid-template-columns: 1fr 110px; gap: 0.75rem; margin-bottom: 1.25rem;">
                         <div class="form-group" style="margin-bottom: 0;">
@@ -730,7 +744,10 @@
                         <input type="date" class="form-control" id="fecha">
                     </div>
 
-                    <button type="submit" id="btn-submit" class="btn"><i class="fa-solid fa-plus"></i> Registrar</button>
+                    <div style="display: flex; gap: 0.75rem; margin-top: 1.5rem;">
+                        <button type="submit" id="btn-submit" class="btn" style="margin-top: 0; flex: 2;"><i class="fa-solid fa-plus"></i> Registrar</button>
+                        <button type="button" id="btn-cancel-edit" class="btn" style="margin-top: 0; flex: 1; display: none; background: rgba(255,255,255,0.05); border: 1px solid var(--card-border); color: var(--text-main); box-shadow: none;">Cancelar</button>
+                    </div>
                 </form>
                 
                 <div id="alert-container"></div>
@@ -964,6 +981,7 @@
         }
 
         window.userToken = null;
+        let editTransactionId = null;
         let unsubscribeRealtime = null;
         const transaccionesConocidas = new Set();
         let isFirstSyncRun = true;
@@ -1176,7 +1194,10 @@
                             </div>
                             <div class="item-right">
                                 <div class="item-value">${sign} S/. ${t.monto.toFixed(2)}</div>
-                                <button class="btn-delete" onclick="eliminarTransaccion('${t.id}')">
+                                <button class="btn-edit-item" style="margin-right: 0.15rem;" onclick="abrirEdicionTransaccion('${t.id}', ${t.monto}, '${t.tipo}', '${t.categoria}', '${(t.descripcion || '').replace(/'/g, "\\'")}', '${t.fecha}')" title="Editar">
+                                    <i class="fa-regular fa-pen-to-square"></i>
+                                </button>
+                                <button class="btn-delete" onclick="eliminarTransaccion('${t.id}')" title="Eliminar">
                                     <i class="fa-regular fa-trash-can"></i>
                                 </button>
                             </div>
@@ -1426,14 +1447,64 @@
                 });
         });
 
-        // Registrar Transacción
+        // Cancelar edición de transacción
+        function cancelarEdicionTransaccion() {
+            editTransactionId = null;
+            document.getElementById("form-title").innerText = "Nueva Transacción";
+            document.getElementById("btn-submit").innerHTML = `<i class="fa-solid fa-plus"></i> Registrar`;
+            document.getElementById("btn-cancel-edit").style.display = "none";
+            
+            // Limpiar formulario
+            document.getElementById("monto").value = "";
+            document.getElementById("moneda").value = "PEN";
+            document.getElementById("tipo").value = "egreso";
+            document.getElementById("categoria").value = "Otros";
+            document.getElementById("descripcion").value = "";
+            const today = new Date().toISOString().split('T')[0];
+            document.getElementById('fecha').value = today;
+            
+            const previewEl = document.getElementById("conversion-preview");
+            if (previewEl) previewEl.style.display = "none";
+        }
+
+        // Abrir formulario en modo edición
+        window.abrirEdicionTransaccion = function(id, monto, tipo, categoria, descripcion, fecha) {
+            editTransactionId = id;
+            document.getElementById("form-title").innerText = "Editar Transacción";
+            document.getElementById("btn-submit").innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Guardar Cambios`;
+            document.getElementById("btn-cancel-edit").style.display = "block";
+            
+            // Rellenar formulario
+            document.getElementById("monto").value = monto;
+            document.getElementById("moneda").value = "PEN"; // Las guardadas están normalizadas a PEN
+            document.getElementById("tipo").value = tipo;
+            document.getElementById("categoria").value = categoria;
+            document.getElementById("descripcion").value = descripcion;
+            document.getElementById("fecha").value = fecha;
+            
+            const previewEl = document.getElementById("conversion-preview");
+            if (previewEl) previewEl.style.display = "none";
+            
+            // Hacer scroll suave al formulario
+            document.getElementById("finance-form-card").scrollIntoView({ behavior: 'smooth' });
+        };
+
+        document.getElementById("btn-cancel-edit").addEventListener("click", cancelarEdicionTransaccion);
+
+        // Registrar o Editar Transacción
         async function registrarTransaccion(e) {
             e.preventDefault();
             if (!window.userToken) return;
 
             const submitBtn = document.getElementById("btn-submit");
             submitBtn.disabled = true;
-            submitBtn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Registrando...`;
+            
+            const isEditing = editTransactionId !== null;
+            if (isEditing) {
+                submitBtn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Guardando...`;
+            } else {
+                submitBtn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Registrando...`;
+            }
 
             const monto = parseFloat(document.getElementById("monto").value);
             const moneda = document.getElementById("moneda").value;
@@ -1443,8 +1514,11 @@
             const fecha = document.getElementById("fecha").value;
 
             try {
-                const response = await fetch("/transacciones", {
-                    method: "POST",
+                const url = isEditing ? `/transacciones/${editTransactionId}` : "/transacciones";
+                const method = isEditing ? "PUT" : "POST";
+                
+                const response = await fetch(url, {
+                    method: method,
                     headers: {
                         "Content-Type": "application/json",
                         "Authorization": "Bearer " + window.userToken
@@ -1453,21 +1527,35 @@
                 });
 
                 submitBtn.disabled = false;
-                submitBtn.innerHTML = `<i class="fa-solid fa-plus"></i> Registrar`;
+                if (isEditing) {
+                    submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Guardar Cambios`;
+                } else {
+                    submitBtn.innerHTML = `<i class="fa-solid fa-plus"></i> Registrar`;
+                }
 
                 if (response.ok) {
-                    document.getElementById("monto").value = "";
-                    document.getElementById("moneda").value = "PEN";
-                    document.getElementById("descripcion").value = "";
-                    const previewEl = document.getElementById("conversion-preview");
-                    if (previewEl) previewEl.style.display = "none";
-                    showToast("Transacción registrada", "success");
+                    if (isEditing) {
+                        showToast("Transacción actualizada con éxito", "success");
+                        cancelarEdicionTransaccion();
+                    } else {
+                        document.getElementById("monto").value = "";
+                        document.getElementById("moneda").value = "PEN";
+                        document.getElementById("descripcion").value = "";
+                        const previewEl = document.getElementById("conversion-preview");
+                        if (previewEl) previewEl.style.display = "none";
+                        showToast("Transacción registrada con éxito", "success");
+                    }
                 } else {
-                    showToast("Error en la API al guardar.", "error");
+                    const errText = await response.text();
+                    showToast(isEditing ? "Error al actualizar: " + errText : "Error al guardar.", "error");
                 }
             } catch (error) {
                 submitBtn.disabled = false;
-                submitBtn.innerHTML = `<i class="fa-solid fa-plus"></i> Registrar`;
+                if (isEditing) {
+                    submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Guardar Cambios`;
+                } else {
+                    submitBtn.innerHTML = `<i class="fa-solid fa-plus"></i> Registrar`;
+                }
                 showToast("Fallo de conexión.", "error");
             }
         }
@@ -1769,7 +1857,10 @@
                             </div>
                             <div class="item-right">
                                 <div class="item-value">${sign} S/. ${t.monto.toFixed(2)}</div>
-                                <button class="btn-delete" onclick="eliminarTransaccion('${t.id}')">
+                                <button class="btn-edit-item" style="margin-right: 0.15rem;" onclick="abrirEdicionTransaccion('${t.id}', ${t.monto}, '${t.tipo}', '${t.categoria}', '${(t.descripcion || '').replace(/'/g, "\\'")}', '${t.fecha}')" title="Editar">
+                                    <i class="fa-regular fa-pen-to-square"></i>
+                                </button>
+                                <button class="btn-delete" onclick="eliminarTransaccion('${t.id}')" title="Eliminar">
                                     <i class="fa-regular fa-trash-can"></i>
                                 </button>
                             </div>

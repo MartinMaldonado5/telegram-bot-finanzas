@@ -7,7 +7,7 @@ from config import logger, obtener_fecha_hora_lima
 from database import db
 from models import Transaction, TransactionResponse
 from services.currency import consultar_tipo_cambio
-from services.ledger import obtener_o_inicializar_resumen, actualizar_resumen_consolidado
+from services.ledger import obtener_o_inicializar_resumen, actualizar_resumen_consolidado, forzar_recalculo_resumen
 from services.vision import analizar_recibo_con_ia
 
 router = APIRouter(tags=["Transacciones"])
@@ -187,6 +187,65 @@ async def buscar_transacciones_api(
     except Exception as e:
         logger.error(f"Error al buscar transacciones: {e}")
         raise HTTPException(status_code=500, detail=f"Error al buscar transacciones: {e}")
+
+# PUT: Editar Transacción
+@router.put("/transacciones/{id}", response_model=TransactionResponse)
+async def editar_transaccion(id: str, trans: Transaction, usuario=Depends(obtener_usuario_actual)):
+    if not db:
+        raise HTTPException(status_code=500, detail="Base de datos Firestore no inicializada.")
+    
+    if trans.tipo.lower() not in ["ingreso", "egreso"]:
+        raise HTTPException(status_code=400, detail="Tipo de transacción inválido.")
+        
+    uid = usuario["uid"]
+    fecha_str = trans.fecha
+    if not fecha_str:
+        fecha_str = obtener_fecha_hora_lima().strftime("%Y-%m-%d")
+        
+    moneda = trans.moneda or "PEN"
+    monto_final = trans.monto
+    original_monto_str = ""
+    
+    if moneda.upper() != "PEN":
+        tasa = await consultar_tipo_cambio(moneda, "PEN", fecha=fecha_str)
+        monto_final = trans.monto * tasa
+        original_monto_str = f" [Equiv. a {moneda.upper()} {trans.monto:.2f} con T.C. {tasa:.4f}]"
+        
+    try:
+        ref = db.collection("usuarios").document(uid).collection("transacciones").document(id)
+        doc_snap = await ref.get()
+        if not doc_snap.exists:
+            raise HTTPException(status_code=404, detail="La transacción no existe.")
+            
+        doc_data = {
+            "monto": float(monto_final),
+            "tipo": trans.tipo.lower(),
+            "categoria": trans.categoria,
+            "descripcion": f"{trans.descripcion or ''}{original_monto_str}".strip(),
+            "fecha": fecha_str
+        }
+        
+        await ref.update(doc_data)
+        
+        # Recalcular el resumen consolidado
+        await forzar_recalculo_resumen(uid)
+        
+        # Retornar la transacción actualizada
+        updated_snap = await ref.get()
+        updated_data = updated_snap.to_dict()
+        
+        return {
+            "id": id,
+            "monto": updated_data.get("monto"),
+            "tipo": updated_data.get("tipo"),
+            "categoria": updated_data.get("categoria"),
+            "descripcion": updated_data.get("descripcion", ""),
+            "fecha": updated_data.get("fecha"),
+            "fecha_registro": updated_data.get("fecha_registro", ""),
+            "moneda": "PEN"
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error al actualizar la transacción: {e}")
 
 # DELETE: Eliminar una Transacción Privada
 @router.delete("/transacciones/{id}", status_code=200)
