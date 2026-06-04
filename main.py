@@ -35,11 +35,13 @@ app = FastAPI(
 # Importar y registrar routers
 from routers.web_ui import router as web_ui_router
 from routers.transacciones import router as transacciones_router
+from routers.deudas_recordatorios import router as deudas_recordatorios_router
 from routers.vinculacion import router as vinculacion_router
 from routers.telegram_webhook import router as telegram_webhook_router
 
 app.include_router(web_ui_router)
 app.include_router(transacciones_router)
+app.include_router(deudas_recordatorios_router)
 app.include_router(vinculacion_router)
 app.include_router(telegram_webhook_router)
 

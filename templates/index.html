@@ -868,6 +868,66 @@
                 </div>
             </div>
         </div>
+
+        <!-- Sección de Deudas y Recordatorios -->
+        <div class="main-grid" style="margin-top: 1.5rem; margin-bottom: 2.5rem;">
+            <!-- Deudas -->
+            <div class="section-card">
+                <h2><span><i class="fa-solid fa-hand-holding-dollar"></i> Cuentas y Deudas</span></h2>
+                <form id="debt-form" style="margin-bottom: 1.5rem;">
+                    <div class="form-group">
+                        <label for="debt-persona">Persona</label>
+                        <input type="text" class="form-control" id="debt-persona" placeholder="Ej: Carlos" required>
+                    </div>
+                    <div style="display: grid; grid-template-columns: 1fr 120px; gap: 0.75rem; margin-bottom: 1.25rem;">
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label for="debt-monto">Monto</label>
+                            <input type="number" step="0.01" min="0.01" class="form-control" id="debt-monto" placeholder="Ej: 50.00" required>
+                        </div>
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label for="debt-tipo">Tipo</label>
+                            <select class="form-control" id="debt-tipo" required>
+                                <option value="debo">Le debo (-)</option>
+                                <option value="me_deben">Me debe (+)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="debt-desc">Detalle (Opcional)</label>
+                        <input type="text" class="form-control" id="debt-desc" placeholder="Ej: Préstamo para pasaje">
+                    </div>
+                    <button type="submit" id="btn-debt-submit" class="btn" style="margin-top: 0.5rem;"><i class="fa-solid fa-plus"></i> Registrar Deuda</button>
+                </form>
+                
+                <div class="transactions-list" id="debts-container" style="max-height: 250px;">
+                    <div class="skeleton-item"></div>
+                </div>
+            </div>
+
+            <!-- Recordatorios -->
+            <div class="section-card">
+                <h2><span><i class="fa-solid fa-bell"></i> Recordatorios de Pagos</span></h2>
+                <form id="reminder-form" style="margin-bottom: 1.5rem;">
+                    <div class="form-group">
+                        <label for="reminder-titulo">Asunto / Título</label>
+                        <input type="text" class="form-control" id="reminder-titulo" placeholder="Ej: Pagar servicio de luz" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="reminder-fecha">Fecha Límite</label>
+                        <input type="date" class="form-control" id="reminder-fecha" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="reminder-desc">Notas (Opcional)</label>
+                        <input type="text" class="form-control" id="reminder-desc" placeholder="Ej: Código de cliente 1234">
+                    </div>
+                    <button type="submit" id="btn-reminder-submit" class="btn" style="margin-top: 0.5rem;"><i class="fa-solid fa-plus"></i> Guardar Recordatorio</button>
+                </form>
+                
+                <div class="transactions-list" id="reminders-container" style="max-height: 250px;">
+                    <div class="skeleton-item"></div>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- IMPORTAR SDK DE FIREBASE PARA GOOGLE SIGN-IN Y FIRESTORE REALTIME -->
@@ -1284,10 +1344,9 @@
                     appScreen.style.display = "block";
                     setTimeout(() => appScreen.classList.add("visible"), 50);
 
-                    loadingOverlay.style.opacity = 0;
-                    setTimeout(() => loadingOverlay.style.display = "none", 400);
-
-                    iniciarRealtimeSincronizacion(user.uid);
+                           iniciarRealtimeSincronizacion(user.uid);
+                    cargarDeudas();
+                    cargarRecordatorios();
                 } catch (err) {
                     showToast("Error al inicializar sesión. Intenta de nuevo.", "error");
                     signOut(auth);
@@ -1308,10 +1367,13 @@
                     toastContainer.innerHTML = "";
                 }
                 
+                document.getElementById("debts-container").innerHTML = '<div class="skeleton-item"></div>';
+                document.getElementById("reminders-container").innerHTML = '<div class="skeleton-item"></div>';
+                
                 const loginBtn = document.getElementById("btn-login");
                 loginBtn.disabled = false;
                 loginBtn.innerHTML = `<i class="fa-brands fa-google"></i> Iniciar Sesión con Google`;
-
+ 
                 appScreen.classList.remove("visible");
                 setTimeout(() => {
                     appScreen.style.display = "none";
@@ -1716,6 +1778,219 @@
                 });
             }
         }
+
+        // Lógica de Deudas y Recordatorios
+        async function cargarDeudas() {
+            if (!window.userToken) return;
+            const container = document.getElementById("debts-container");
+            try {
+                const response = await fetch("/deudas", {
+                    headers: { "Authorization": "Bearer " + window.userToken }
+                });
+                if (response.ok) {
+                    const deudas = await response.json();
+                    if (deudas.length === 0) {
+                        container.innerHTML = `
+                            <div class="empty-state" style="padding: 1.5rem 1rem;">
+                                <i class="fa-solid fa-hand-holding-dollar" style="font-size: 1.5rem;"></i>
+                                <p style="font-size: 0.8rem;">No hay deudas ni cuentas por cobrar activas.</p>
+                            </div>
+                        `;
+                    } else {
+                        container.innerHTML = "";
+                        deudas.forEach(d => {
+                            const isDebo = d.tipo === "debo";
+                            const styleClass = isDebo ? "egreso-style" : "ingreso-style";
+                            const icon = isDebo ? "fa-circle-arrow-down" : "fa-circle-arrow-up";
+                            const label = isDebo ? "Le debes a" : "Te debe";
+                            const desc = d.descripcion ? ` - ${d.descripcion}` : "";
+                            
+                            container.innerHTML += `
+                                <div class="item-transaction ${styleClass}" style="padding: 0.7rem 0.9rem;">
+                                    <div class="item-details">
+                                        <div class="icon-wrapper" style="width: 32px; height: 32px; font-size: 0.85rem;"><i class="fa-solid ${icon}"></i></div>
+                                        <div class="item-meta">
+                                            <h4 style="font-size: 0.85rem; font-weight:600;">${label} ${d.persona}</h4>
+                                            <p style="font-size: 0.72rem; color:var(--text-muted);">${d.descripcion || 'Sin descripción'}</p>
+                                        </div>
+                                    </div>
+                                    <div class="item-right">
+                                        <div class="item-value" style="font-size: 0.9rem; font-weight:700;">S/. ${d.monto.toFixed(2)}</div>
+                                        <button class="btn-delete" onclick="pagarDeuda('${d.id}')" title="Marcar como pagado/saldado">
+                                            <i class="fa-solid fa-check"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            `;
+                        });
+                    }
+                }
+            } catch (err) {
+                console.error("Error al cargar deudas:", err);
+            }
+        }
+
+        async function registrarDeuda(e) {
+            e.preventDefault();
+            if (!window.userToken) return;
+            const submitBtn = document.getElementById("btn-debt-submit");
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Guardando...`;
+            
+            const persona = document.getElementById("debt-persona").value;
+            const monto = parseFloat(document.getElementById("debt-monto").value);
+            const tipo = document.getElementById("debt-tipo").value;
+            const descripcion = document.getElementById("debt-desc").value;
+            
+            try {
+                const response = await fetch("/deudas", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": "Bearer " + window.userToken
+                    },
+                    body: JSON.stringify({ persona, monto, tipo, descripcion })
+                });
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = `<i class="fa-solid fa-plus"></i> Registrar Deuda`;
+                if (response.ok) {
+                    document.getElementById("debt-persona").value = "";
+                    document.getElementById("debt-monto").value = "";
+                    document.getElementById("debt-desc").value = "";
+                    showToast("Deuda registrada con éxito", "success");
+                    await cargarDeudas();
+                } else {
+                    showToast("Error al guardar deuda.", "error");
+                }
+            } catch (err) {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = `<i class="fa-solid fa-plus"></i> Registrar Deuda`;
+                showToast("Fallo de conexión.", "error");
+            }
+        }
+
+        window.pagarDeuda = async function(id) {
+            if (!window.userToken) return;
+            if (!confirm("¿Deseas marcar esta deuda como saldada/pagada?")) return;
+            try {
+                const response = await fetch(`/deudas/${id}`, {
+                    method: "DELETE",
+                    headers: { "Authorization": "Bearer " + window.userToken }
+                });
+                if (response.ok) {
+                    showToast("Cuenta saldada", "success");
+                    await cargarDeudas();
+                } else {
+                    showToast("Error al liquidar deuda.", "error");
+                }
+            } catch (err) {
+                showToast("Fallo de conexión.", "error");
+            }
+        };
+
+        async function cargarRecordatorios() {
+            if (!window.userToken) return;
+            const container = document.getElementById("reminders-container");
+            try {
+                const response = await fetch("/recordatorios", {
+                    headers: { "Authorization": "Bearer " + window.userToken }
+                });
+                if (response.ok) {
+                    const recordatorios = await response.json();
+                    if (recordatorios.length === 0) {
+                        container.innerHTML = `
+                            <div class="empty-state" style="padding: 1.5rem 1rem;">
+                                <i class="fa-solid fa-bell" style="font-size: 1.5rem;"></i>
+                                <p style="font-size: 0.8rem;">No tienes recordatorios pendientes.</p>
+                            </div>
+                        `;
+                    } else {
+                        container.innerHTML = "";
+                        recordatorios.forEach(r => {
+                            container.innerHTML += `
+                                <div class="item-transaction egreso-style" style="padding: 0.7rem 0.9rem; border-color: rgba(139, 92, 246, 0.15);">
+                                    <div class="item-details">
+                                        <div class="icon-wrapper" style="width: 32px; height: 32px; font-size: 0.85rem; background: rgba(139, 92, 246, 0.1); color: var(--primary);"><i class="fa-solid fa-bell"></i></div>
+                                        <div class="item-meta">
+                                            <h4 style="font-size: 0.85rem; font-weight:600;">${r.titulo}</h4>
+                                            <p style="font-size: 0.72rem; color:var(--text-muted);">${r.descripcion || 'Sin descripción'}</p>
+                                            <p style="font-size:0.68rem; color:var(--text-muted)"><i class="fa-regular fa-clock"></i> Límite: ${r.fecha}</p>
+                                        </div>
+                                    </div>
+                                    <div class="item-right">
+                                        <button class="btn-delete" onclick="completarRecordatorio('${r.id}')" title="Marcar como completado" style="color: var(--success); background: rgba(16, 185, 129, 0.08);">
+                                            <i class="fa-solid fa-check"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            `;
+                        });
+                    }
+                }
+            } catch (err) {
+                console.error("Error al cargar recordatorios:", err);
+            }
+        }
+
+        async function registrarRecordatorio(e) {
+            e.preventDefault();
+            if (!window.userToken) return;
+            const submitBtn = document.getElementById("btn-reminder-submit");
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Guardando...`;
+            
+            const titulo = document.getElementById("reminder-titulo").value;
+            const fecha = document.getElementById("reminder-fecha").value;
+            const descripcion = document.getElementById("reminder-desc").value;
+            
+            try {
+                const response = await fetch("/recordatorios", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": "Bearer " + window.userToken
+                    },
+                    body: JSON.stringify({ titulo, fecha, descripcion })
+                });
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = `<i class="fa-solid fa-plus"></i> Guardar Recordatorio`;
+                if (response.ok) {
+                    document.getElementById("reminder-titulo").value = "";
+                    document.getElementById("reminder-fecha").value = "";
+                    document.getElementById("reminder-desc").value = "";
+                    showToast("Recordatorio guardado", "success");
+                    await cargarRecordatorios();
+                } else {
+                    showToast("Error al guardar recordatorio.", "error");
+                }
+            } catch (err) {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = `<i class="fa-solid fa-plus"></i> Guardar Recordatorio`;
+                showToast("Fallo de conexión.", "error");
+            }
+        }
+
+        window.completarRecordatorio = async function(id) {
+            if (!window.userToken) return;
+            try {
+                const response = await fetch(`/recordatorios/${id}`, {
+                    method: "DELETE",
+                    headers: { "Authorization": "Bearer " + window.userToken }
+                });
+                if (response.ok) {
+                    showToast("Recordatorio completado", "success");
+                    await cargarRecordatorios();
+                } else {
+                    showToast("Error al liquidar recordatorio.", "error");
+                }
+            } catch (err) {
+                showToast("Fallo de conexión.", "error");
+            }
+        };
+
+        // Escuchar submit de formularios
+        document.getElementById("debt-form").addEventListener("submit", registrarDeuda);
+        document.getElementById("reminder-form").addEventListener("submit", registrarRecordatorio);
 
         // Sistema de Notificaciones flotantes
         function showToast(mensaje, tipo = "success") {
