@@ -24,7 +24,8 @@ steps:
       '--platform', 'managed',
       '--allow-unauthenticated',
       '--min-instances=1',
-      '--no-cpu-throttling'
+      '--no-cpu-throttling',
+      '--set-secrets=TELEGRAM_BOT_TOKEN=TELEGRAM_BOT_TOKEN:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest'
     ]
 
 images:
