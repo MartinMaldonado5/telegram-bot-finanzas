@@ -651,6 +651,15 @@ async def procesar_agente_inteligente(
 
     # 9. Ejecutar el orquestador principal
     final_text = ""
+    tiene_llamada_modificadora = False
+    herramientas_criticas = {
+        "registrar_transaccion",
+        "registrar_deuda",
+        "registrar_recordatorio",
+        "reparar_balances_desalineados",
+        "guardar_dato_perfil"
+    }
+
     try:
         t_runner_start = time.time()
         async for event in runner.run_async(
@@ -660,6 +669,10 @@ async def procesar_agente_inteligente(
         ):
             if event.is_final_response() and event.content and event.content.parts:
                 final_text = event.content.parts[0].text
+            for fc in event.get_function_calls():
+                if fc.name in herramientas_criticas:
+                    tiene_llamada_modificadora = True
+                    logger.info(f"Detectada herramienta modificadora de estado '{fc.name}' ejecutada en este turno.")
         logger.info(f"[PROFILING] Ejecución de ADK Runner tomó: {time.time() - t_runner_start:.4f}s")
     except Exception as run_err:
         logger.error(f"Error en ejecución de ADK Runner: {run_err}", exc_info=True)
@@ -670,13 +683,29 @@ async def procesar_agente_inteligente(
     intento = 0
     aprobado = False
     
+    # Formatear el historial para el crítico
+    historial_texto = ""
+    for msg in historial:
+        role = msg["role"]
+        text = msg["parts"][0]["text"] if msg["parts"] else ""
+        role_label = "Usuario" if role == "user" else "Bot"
+        historial_texto += f"- {role_label}: {text}\n"
+
     while intento < max_intentos and not aprobado and gemini_client and final_text and not final_text.startswith("⚠️"):
+        if tiene_llamada_modificadora:
+            logger.info("Evitando bucle de auto-corrección local para prevenir ejecuciones repetidas de herramientas con efectos secundarios.")
+            aprobado = True
+            break
+
         intento += 1
         logger.info(f"Iniciando evaluación de la respuesta propuesta con el Agente Crítico (Intento {intento}/{max_intentos})...")
         prompt_critico = f"""Eres un Agente Crítico y Auditor Financiero de alta precisión.
         Tu función es revisar la respuesta propuesta por el Agente Generador y determinar si cumple perfectamente con la petición original del usuario.
         
-        PETICIÓN ORIGINAL DEL USUARIO: "{texto_usuario}"
+        HISTORIAL RECIENTE DEL CHAT:
+        {historial_texto}
+        
+        PETICIÓN ACTUAL DEL USUARIO: "{texto_usuario}"
         
         RESPUESTA PROPUESTA A EVALUAR:
         "{final_text}"
@@ -885,6 +914,31 @@ async def auditoria_critica_node_global(ctx: Context, node_input: str) -> str:
         ctx.route = "APROBADO"
         return node_input
 
+    # Si detectamos que se ejecutó una herramienta con efectos secundarios en este turno, aprobamos inmediatamente
+    # para evitar ejecuciones repetidas/duplicadas en el bucle de auto-corrección
+    herramientas_criticas = {
+        "registrar_transaccion",
+        "registrar_deuda",
+        "registrar_recordatorio",
+        "reparar_balances_desalineados",
+        "guardar_dato_perfil"
+    }
+    
+    tiene_llamada_modificadora = False
+    if ctx.session and ctx.session.events:
+        for event in reversed(ctx.session.events[-15:]):
+            for fc in event.get_function_calls():
+                if fc.name in herramientas_criticas:
+                    tiene_llamada_modificadora = True
+                    break
+            if tiene_llamada_modificadora:
+                break
+
+    if tiene_llamada_modificadora:
+        logger.info("Evitando bucle de auto-corrección en Workflow global para prevenir ejecuciones repetidas de herramientas con efectos secundarios.")
+        ctx.route = "APROBADO"
+        return node_input
+
     # Recuperar la petición original del usuario desde el Context
     user_peticion = ""
     if ctx.user_content and ctx.user_content.parts:
@@ -900,8 +954,22 @@ async def auditoria_critica_node_global(ctx: Context, node_input: str) -> str:
         ctx.route = "APROBADO"
         return node_input
 
+    # Obtener historial de la sesión para dar contexto de conversación al crítico
+    historial_texto = ""
+    if ctx.session and ctx.session.events:
+        for event in ctx.session.events[-10:]:
+            # Solo incluir mensajes reales para contextualizar
+            if event.content and event.content.parts and not event.get_function_calls() and not event.get_function_responses():
+                role_label = "Usuario" if event.author == "user" else "Bot"
+                text = event.content.parts[0].text
+                if text:
+                    historial_texto += f"- {role_label}: {text}\n"
+
     prompt_critico = f"""Eres un Agente Crítico y Auditor Financiero de alta precisión.
     Tu función es revisar la respuesta propuesta por el Agente Generador y determinar si cumple perfectamente con la petición original del usuario.
+    
+    HISTORIAL RECIENTE DEL CHAT:
+    {historial_texto}
     
     PETICIÓN ORIGINAL DEL USUARIO: "{user_peticion}"
     
