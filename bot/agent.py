@@ -31,6 +31,7 @@ from bot.tools import (
     guardar_dato_perfil,
     obtener_datos_perfil
 )
+from google.adk import Workflow, Context
 from google.adk.agents import Agent
 from google.adk.tools import AgentTool
 from google.adk.sessions import InMemorySessionService
@@ -871,9 +872,79 @@ loans_tool_global = AgentTool(agent=loans_agent_global)
 reminders_tool_global = AgentTool(agent=reminders_agent_global)
 support_tool_global = AgentTool(agent=support_agent_global)
 
-root_agent = Agent(
+coordinator_agent_global = Agent(
     model="gemini-3.1-flash-lite",
-    name="CoordinatorAgent",
+    name="CoordinatorAgentGlobal",
     instruction=instruction_coordinator_global,
     tools=[transaction_tool_global, summary_tool_global, loans_tool_global, reminders_tool_global, support_tool_global]
+)
+
+async def auditoria_critica_node_global(ctx: Context, node_input: str) -> str:
+    # Si node_input empieza con error/advertencia o no hay gemini_client, aprobamos por defecto
+    if not gemini_client or not node_input or node_input.startswith("⚠️"):
+        ctx.route = "APROBADO"
+        return node_input
+
+    loop_count = ctx.state.get("loop", 0)
+    if loop_count >= 2:
+        logger.warning(f"Bucle de auto-corrección global finalizado tras {loop_count + 1} intentos.")
+        ctx.route = "APROBADO"
+        return node_input
+
+    prompt_critico = f"""Eres un Agente Crítico y Auditor Financiero de alta precisión.
+    Tu función es revisar la respuesta propuesta por el Agente Generador y determinar si cumple perfectamente con la petición original del usuario.
+    
+    RESPUESTA PROPUESTA A EVALUAR:
+    "{node_input}"
+    
+    Reglas de Auditoría:
+    1. ¿La respuesta responde de forma completa y correcta a la petición original?
+    2. Si el usuario pidió registrar un gasto o ingreso, asegúrate de que se haya ejecutado o se esté pidiendo la información complementaria de forma correcta sin alucinaciones.
+    3. Verifica que no haya inconsistencias matemáticas ni contradicciones lógicas entre el balance real y la explicación del bot.
+    
+    Responde ESTRICTAMENTE en formato JSON con la siguiente estructura (sin bloques markdown ```json):
+    {{
+       "status": "APROBADO" o "CORREGIR",
+       "feedback": "Detalle de lo que falta o está mal. Deja vacío si está APROBADO.",
+       "accion_sugerida": "Descripción de la acción que falta ejecutar."
+     }}
+    """
+    try:
+        critic_res = await asyncio.to_thread(
+            gemini_client.models.generate_content,
+            model='gemini-3.1-flash-lite',
+            contents=[prompt_critico],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.1
+            )
+        )
+        raw_json = critic_res.text.strip()
+        if raw_json.startswith("```"):
+            raw_json = raw_json.split("\n", 1)[1].rsplit("\n", 1)[0].strip()
+        
+        auditoria = json.loads(raw_json)
+        logger.info(f"Auditoría de Workflow (Intento {loop_count + 1}): {auditoria}")
+        
+        if auditoria.get("status") == "CORREGIR":
+            ctx.state["loop"] = loop_count + 1
+            ctx.route = "CORREGIR"
+            feedback = auditoria.get("feedback", "Por favor, corrige la respuesta.")
+            return f"[AUDITORÍA INTERNA - ACCIÓN REQUERIDA]: Tu respuesta anterior fue rechazada. Motivo: {feedback}. Por favor, llama a las herramientas necesarias para corregirlo y formula una respuesta final correcta."
+        else:
+            ctx.route = "APROBADO"
+            return node_input
+    except Exception as e:
+        logger.error(f"Error en auditoría de workflow global: {e}")
+        ctx.route = "APROBADO"
+        return node_input
+
+root_agent = Workflow(
+    name="root_agent",
+    description="Workflow principal de orquestación y auditoría financiera",
+    edges=[
+        ("START", coordinator_agent_global),
+        (coordinator_agent_global, auditoria_critica_node_global),
+        (auditoria_critica_node_global, {"CORREGIR": coordinator_agent_global})
+    ]
 )
