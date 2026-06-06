@@ -309,10 +309,11 @@ async def ejecutar_consulta_financiera(
     monto_minimo: Optional[float] = None,
     monto_maximo: Optional[float] = None,
     tipo: Optional[str] = None,
+    texto_busqueda: Optional[str] = None,
     limite: int = 10
 ) -> str:
     """
-    Busca y filtra transacciones del usuario de manera avanzada y flexible por rango de fechas, montos mínimos/máximos, tipo y categoría.
+    Busca y filtra transacciones del usuario de manera avanzada y flexible por rango de fechas, montos mínimos/máximos, tipo, categoría y palabra clave en la descripción/concepto.
 
     Args:
         fecha_inicio: Fecha de inicio en formato YYYY-MM-DD (opcional).
@@ -321,6 +322,7 @@ async def ejecutar_consulta_financiera(
         monto_minimo: Monto mínimo de la transacción (opcional).
         monto_maximo: Monto máximo de la transacción (opcional).
         tipo: Tipo de transacción (opcional): 'ingreso' o 'egreso'.
+        texto_busqueda: Palabra o frase para buscar coincidencias (insensible a mayúsculas) en la descripción o concepto (ej: 'metro', 'tambo', 'luz') (opcional).
         limite: Límite máximo de resultados (opcional, por defecto 10).
     """
     uid = obtener_uid_contexto(tool_context)
@@ -345,6 +347,12 @@ async def ejecutar_consulta_financiera(
                 continue
             if fecha_fin and data.get("fecha", "") > fecha_fin:
                 continue
+            if texto_busqueda:
+                search_term = texto_busqueda.lower()
+                desc = data.get("descripcion", "").lower()
+                cat = data.get("categoria", "").lower()
+                if search_term not in desc and search_term not in cat:
+                    continue
                 
             resultados.append(data)
             
