@@ -885,6 +885,15 @@ async def auditoria_critica_node_global(ctx: Context, node_input: str) -> str:
         ctx.route = "APROBADO"
         return node_input
 
+    # Recuperar la petición original del usuario desde el Context
+    user_peticion = ""
+    if ctx.user_content and ctx.user_content.parts:
+        parts_text = [p.text for p in ctx.user_content.parts if hasattr(p, "text") and p.text]
+        user_peticion = " ".join(parts_text).strip() if parts_text else ""
+    
+    if not user_peticion:
+        user_peticion = "Saludo o petición casual"
+
     loop_count = ctx.state.get("loop", 0)
     if loop_count >= 2:
         logger.warning(f"Bucle de auto-corrección global finalizado tras {loop_count + 1} intentos.")
@@ -894,13 +903,16 @@ async def auditoria_critica_node_global(ctx: Context, node_input: str) -> str:
     prompt_critico = f"""Eres un Agente Crítico y Auditor Financiero de alta precisión.
     Tu función es revisar la respuesta propuesta por el Agente Generador y determinar si cumple perfectamente con la petición original del usuario.
     
+    PETICIÓN ORIGINAL DEL USUARIO: "{user_peticion}"
+    
     RESPUESTA PROPUESTA A EVALUAR:
     "{node_input}"
     
     Reglas de Auditoría:
     1. ¿La respuesta responde de forma completa y correcta a la petición original?
-    2. Si el usuario pidió registrar un gasto o ingreso, asegúrate de que se haya ejecutado o se esté pidiendo la información complementaria de forma correcta sin alucinaciones.
-    3. Verifica que no haya inconsistencias matemáticas ni contradicciones lógicas entre el balance real y la explicación del bot.
+    2. Si la petición del usuario es un saludo o comentario casual (ej. "hola", "buenos días", "¿cómo estás?"), la respuesta del orquestador debe ser un saludo cordial y de bienvenida. En este caso, NO requieras llamadas a herramientas ni registros de transacciones. APROBAR de inmediato.
+    3. Si el usuario pidió registrar un gasto o ingreso, asegúrate de que se haya ejecutado o se esté pidiendo la información complementaria de forma correcta sin alucinaciones.
+    4. Verifica que no haya inconsistencias matemáticas ni contradicciones lógicas entre el balance real y la explicación del bot.
     
     Responde ESTRICTAMENTE en formato JSON con la siguiente estructura (sin bloques markdown ```json):
     {{
