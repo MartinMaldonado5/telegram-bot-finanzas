@@ -37,6 +37,7 @@ from google.adk.sessions import InMemorySessionService
 from google.adk.runners import Runner
 from google.adk.events import Event
 from services.currency import consultar_tipo_cambio
+from services.ledger import obtener_o_inicializar_resumen
 
 # Inicializar el cliente oficial de Google GenAI
 try:
@@ -319,7 +320,9 @@ async def prune_and_summarize_history(uid: str, client: genai.Client):
                 
             prompt_resumen = f"""Eres un asistente encargado de resumir conversaciones de forma concisa.
             A continuación se presenta un resumen de las conversaciones anteriores y nuevos mensajes del chat.
-            Genera un resumen unificado, breve y enfocado únicamente en hechos financieros, metas, gastos/ingresos importantes y preferencias del usuario.
+            Genera un resumen unificado, breve y enfocado únicamente en hechos cualitativos, metas de ahorro a largo plazo, preferencias del usuario, nombres de personas asociadas a préstamos/deudas, e información relevante de contexto.
+            
+            REGLA CRÍTICA DE PRECISIÓN: NO incluyas montos numéricos variables ni balances netos generales de efectivo o cuentas bancarias en el resumen (por ejemplo, NO escribas 'el usuario tiene un saldo de S/. 94.46' ni 'le quedan S/. 50.00'), ya que los saldos son altamente variables y se leen dinámicamente de la base de datos. Enfócate en el contexto cualitativo.
             
             RESUMEN ANTERIOR:
             "{resumen_previo}"
@@ -386,6 +389,40 @@ async def procesar_agente_inteligente(
     except Exception as e:
         logger.error(f"Error al obtener resumen de conversación: {e}")
 
+    # Obtener balance real de base de datos para grounding
+    contexto_balance = ""
+    try:
+        if db and uid:
+            resumen_ledger = await obtener_o_inicializar_resumen(uid)
+            total_ingresos = resumen_ledger.get("total_ingresos", 0.0)
+            total_egresos = resumen_ledger.get("total_egresos", 0.0)
+            balance_neto = resumen_ledger.get("balance_neto", 0.0)
+            contexto_balance = f"""
+    DATOS FINANCIEROS REALES DE LA BASE DE DATOS (GROUNDING MANDATORIO):
+    - Balance Neto actual: S/. {balance_neto:.2f}
+    - Ingresos Totales acumulados: S/. {total_ingresos:.2f}
+    - Egresos Totales acumulados: S/. {total_egresos:.2f}
+    """
+    except Exception as e:
+        logger.error(f"Error al obtener balance para grounding: {e}")
+
+    # Obtener deudas activas de la base de datos para grounding
+    contexto_deudas = ""
+    try:
+        if db and uid:
+            docs_deudas = db.collection("usuarios").document(uid).collection("deudas").where("activo", "==", True).stream()
+            lines_deudas = []
+            async for doc in docs_deudas:
+                data_d = doc.to_dict()
+                tipo_label = "Le debes a" if data_d.get("tipo") == "debo" else "Te debe"
+                lines_deudas.append(f"- {tipo_label} {data_d.get('persona')}: S/. {data_d.get('monto'):.2f}")
+            if lines_deudas:
+                contexto_deudas = "\nDEUDAS Y CUENTAS POR COBRAR ACTIVAS ACTUALES:\n" + "\n".join(lines_deudas)
+            else:
+                contexto_deudas = "\nDEUDAS Y CUENTAS POR COBRAR ACTIVAS ACTUALES:\n- No hay deudas ni cuentas por cobrar activas."
+    except Exception as e:
+        logger.error(f"Error al obtener deudas para grounding: {e}")
+
     # 1. Configurar variables dinámicas de fecha/hora en Lima
     ahora_lima = obtener_fecha_hora_lima()
     fecha_hoy = ahora_lima.strftime("%Y-%m-%d")
@@ -422,8 +459,14 @@ async def procesar_agente_inteligente(
     """
 
     # 2. Definir instrucciones de sistema
-    instruction_coordinator = f"""Eres un asesor financiero experto y sumamente amigable.
-    Tu labor es procesar los mensajes de tu usuario, cuyo nombre es {nombre_usuario}. Dirígete a él de forma personalizada por su nombre de manera natural, afectuosa y motivadora.
+    instruction_coordinator = f"""Eres un asesor financiero experto y amigable.
+    Tu labor es procesar los mensajes de tu usuario, cuyo nombre es {nombre_usuario}. 
+    
+    REGLAS ESTRICTAS DE TONO Y PERSONALIZACIÓN:
+    1. NO SALUDES al usuario si ya hay mensajes previos en la conversación. Solo saluda ("¡Hola [Nombre]!") si el historial de chat está vacío. Si la conversación continúa, responde directamente a su petición sin rodeos.
+    2. NUNCA menciones el nombre del usuario de manera repetitiva. Limítate a usar su nombre como máximo UNA VEZ por respuesta (preferiblemente de forma casual), o no lo menciones si no es necesario. Nunca repitas su nombre completo "{nombre_usuario}" en cada párrafo.
+    3. NO te disculpes de forma exagerada ("Mil disculpas", "Te pido una disculpa sincerera") ante reclamos de precisión. Sé profesional, directo, asertivo y corrige o presenta la información de manera concisa.
+    4. CONFIANZA MATEMÁTICA EN DATOS INYECTADOS: Para cualquier consulta de saldo, balance o deudas, básate ÚNICAMENTE en la información de las secciones 'DATOS FINANCIEROS REALES' y 'DEUDAS ACTIVAS' provistas en este prompt. No inventes transacciones ni asumas saldos diferentes. Las herramientas actualizarán estos valores por ti; no intentes simular matemáticas en el texto que contradigan la base de datos.
     
     Analiza la petición del usuario y delégala de forma inteligente al sub-agente especializado adecuado:
     - Para registrar nuevos movimientos, ingresos, egresos, gastos, compras, o analizar fotos/PDFs de comprobantes o notas de voz, delégalo a 'TransactionAgent'.
@@ -442,6 +485,8 @@ async def procesar_agente_inteligente(
     {contexto_fecha}
     {hechos_perfil}
     {resumen_conversacion}
+    {contexto_balance}
+    {contexto_deudas}
     """
 
     # 3. Definir los agentes de ADK
@@ -700,7 +745,12 @@ async def procesar_agente_inteligente(
 # =====================================================================
 
 instruction_coordinator_global = """Eres el orquestador principal y asesor financiero experto.
-Tu labor es procesar los mensajes del usuario. Dirígete a él de forma personalizada si su nombre está disponible en tu contexto.
+Tu labor es procesar los mensajes del usuario. 
+
+REGLAS ESTRICTAS DE TONO Y PERSONALIZACIÓN:
+1. NO SALUDES al usuario si ya hay mensajes previos en la conversación. Solo saluda ("¡Hola!") si la conversación está empezando. Si la conversación continúa, responde directamente a su petición sin rodeos.
+2. NUNCA menciones el nombre del usuario de manera repetitiva. Limítate a usar su nombre como máximo UNA VEZ por respuesta (preferiblemente de forma casual), o no lo menciones si no es necesario.
+3. NO te disculpes de forma exagerada ("Mil disculpas", "Te pido una disculpa sincerera") ante reclamos de precisión. Sé profesional, directo y asertivo.
 
 Analiza la petición del usuario y delégala de forma inteligente al sub-agente especializado adecuado:
 - Para registrar nuevos movimientos, ingresos, egresos, gastos, compras, o analizar fotos/PDFs de comprobantes o notas de voz, delégalo a 'TransactionAgentGlobal'.
