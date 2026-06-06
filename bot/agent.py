@@ -664,21 +664,26 @@ async def procesar_agente_inteligente(
         logger.error(f"Error en ejecución de ADK Runner: {run_err}", exc_info=True)
         final_text = ""
 
-    # 10. Agente Crítico (Auditoría de Calidad y Completitud)
-    if final_text and not final_text.startswith("⚠️") and gemini_client:
-        logger.info("Iniciando evaluación de la respuesta propuesta con el Agente Crítico...")
+    # 10. Agente Crítico y Bucle de Auto-Corrección (Self-Correction Loop - hasta 3 intentos)
+    max_intentos = 3
+    intento = 0
+    aprobado = False
+    
+    while intento < max_intentos and not aprobado and gemini_client and final_text and not final_text.startswith("⚠️"):
+        intento += 1
+        logger.info(f"Iniciando evaluación de la respuesta propuesta con el Agente Crítico (Intento {intento}/{max_intentos})...")
         prompt_critico = f"""Eres un Agente Crítico y Auditor Financiero de alta precisión.
         Tu función es revisar la respuesta propuesta por el Agente Generador y determinar si cumple perfectamente con la petición original del usuario.
         
         PETICIÓN ORIGINAL DEL USUARIO: "{texto_usuario}"
         
-        RESPUESTA PROPUESTA:
+        RESPUESTA PROPUESTA A EVALUAR:
         "{final_text}"
         
         Reglas de Auditoría:
         1. ¿La respuesta responde de forma completa y correcta a la petición original?
-        2. Si el usuario pidió registrar un gasto/ingreso Y saber saldo/balance, asegúrate de que se hayan realizado ambas cosas.
-        3. Verifica que no haya inconsistencias matemáticas ni contradicciones lógicas.
+        2. Si el usuario pidió registrar un gasto o ingreso, asegúrate de que se haya ejecutado o se esté pidiendo la información complementaria de forma correcta sin alucinaciones.
+        3. Verifica que no haya inconsistencias matemáticas ni contradicciones lógicas entre el balance real y la explicación del bot.
         
         Responde ESTRICTAMENTE en formato JSON con la siguiente estructura (sin bloques markdown ```json):
         {{
@@ -706,29 +711,35 @@ async def procesar_agente_inteligente(
                 raw_json = raw_json.split("\n", 1)[1].rsplit("\n", 1)[0].strip()
             
             auditoria = json.loads(raw_json)
-            logger.info(f"Resultado de Auditoría del Crítico: {auditoria}")
+            logger.info(f"Resultado de Auditoría del Crítico (Intento {intento}): {auditoria}")
             
             if auditoria.get("status") == "CORREGIR":
                 feedback = auditoria.get("feedback")
-                logger.warning(f"Respuesta RECHAZADA por el Crítico. Feedback: {feedback}")
+                logger.warning(f"Respuesta RECHAZADA por el Crítico en intento {intento}. Feedback: {feedback}")
                 
-                # Inyectar corrección y volver a correr el runner
-                correction_msg = types.Content(
-                    role="user",
-                    parts=[types.Part.from_text(text=f"[AUDITORÍA INTERNA - ACCIÓN REQUERIDA]: Tu respuesta anterior fue rechazada. Motivo: {feedback}. Por favor, llama a las herramientas necesarias para corregirlo y formula una respuesta final correcta para {nombre_usuario}.")]
-                )
-                
-                async for event in runner.run_async(
-                    user_id=uid,
-                    session_id=session_id,
-                    new_message=correction_msg
-                ):
-                    if event.is_final_response() and event.content and event.content.parts:
-                        final_text = event.content.parts[0].text
+                if intento < max_intentos:
+                    # Inyectar corrección y volver a correr el runner
+                    correction_msg = types.Content(
+                        role="user",
+                        parts=[types.Part.from_text(text=f"[AUDITORÍA INTERNA - ACCIÓN REQUERIDA]: Tu respuesta anterior fue rechazada. Motivo: {feedback}. Por favor, llama a las herramientas necesarias para corregirlo y formula una respuesta final correcta para {nombre_usuario}.")]
+                    )
+                    
+                    final_text = ""
+                    async for event in runner.run_async(
+                        user_id=uid,
+                        session_id=session_id,
+                        new_message=correction_msg
+                    ):
+                        if event.is_final_response() and event.content and event.content.parts:
+                            final_text = event.content.parts[0].text
+                else:
+                    logger.error("Se alcanzó el límite máximo de intentos de auto-corrección. Enviando la última respuesta obtenida.")
             else:
-                logger.info("Respuesta APROBADA por el Agente Crítico.")
+                logger.info(f"Respuesta APROBADA por el Agente Crítico en el intento {intento}.")
+                aprobado = True
         except Exception as audit_err:
-            logger.error(f"Error durante la auditoría del Agente Crítico: {audit_err}")
+            logger.error(f"Error durante la auditoría del Agente Crítico en intento {intento}: {audit_err}")
+            break
 
     # 11. Retornar la respuesta final limpia
     if final_text:
