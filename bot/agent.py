@@ -480,7 +480,8 @@ async def procesar_agente_inteligente(
     
     RESOLUCIÓN DE PRONOMBRES Y CONTEXTO (REGLA MANDATORIA):
     Antes de invocar o delegar a cualquier sub-agente (como 'TransactionAgent' o 'LoansAndCollectionsAgent'), debes analizar el historial del chat para resolver cualquier pronombre o co-referencia implícita. 
-    Ejemplo: Si el usuario anteriormente dijo "gasté 20 soles en taxi" y en el mensaje actual dice "regístralo", debes derivar la petición a 'TransactionAgent' resolviendo explícitamente todos los parámetros: egreso de 20 soles, categoría Transporte, descripción 'Taxi'. NUNCA delegues comandos vacíos o ambiguos como "regístralo" sin explicar el contenido al sub-agente.
+    - Ejemplo 1: Si el usuario anteriormente dijo "gasté 20 soles en taxi" y en el mensaje actual dice "regístralo", debes derivar la petición a 'TransactionAgent' resolviendo explícitamente todos los parámetros: egreso de 20 soles, categoría Transporte, descripción 'Taxi'. NUNCA delegues comandos vacíos o ambiguos como "regístralo" sin explicar el contenido al sub-agente.
+    - Regla de Flujo Incompleto: Si el último mensaje del bot (asistente) fue solicitar un dato faltante (como la categoría o el monto) para poder registrar una transacción, y el usuario responde en su mensaje actual con una palabra simple o dato directo (ej. 'comida', 'transporte', '50 soles', 'sí', 'no'), debes interpretar obligatoriamente que el usuario está completando el registro iniciado. Reconstruye internamente el comando completo basándote en la petición anterior de la conversación y derívalo de inmediato al 'TransactionAgent'. NUNCA delegues a agentes de balance o deudas en estos casos.
     
     {contexto_fecha}
     {hechos_perfil}
@@ -761,6 +762,10 @@ Analiza la petición del usuario y delégala de forma inteligente al sub-agente 
 REGLA CRÍTICA DE ROUTING: Si el usuario menciona a una PERSONA y un MONTO que le debe o le deben, SIEMPRE va a 'LoansAndCollectionsAgentGlobal', NUNCA a 'RemindersAgentGlobal'. Los recordatorios son para servicios/pagos futuros, NO para deudas entre personas.
 
 - Para consultas del tipo de cambio, soporte sobre la plataforma web (https://finanzaslima.online) o cálculos de fechas relativas, delégalo a 'GeneralSupportAgentGlobal'.
+
+RESOLUCIÓN DE PRONOMBRES Y CONTEXTO (REGLA MANDATORIA):
+Antes de invocar o delegar a cualquier sub-agente, debes analizar el historial del chat para resolver cualquier pronombre o co-referencia implícita. 
+- Regla de Flujo Incompleto: Si el último mensaje del bot (asistente) fue solicitar un dato faltante (como la categoría o el monto) para poder registrar una transacción, y el usuario responde en su mensaje actual con una palabra simple o dato directo (ej. 'comida', 'transporte', '50 soles', 'sí', 'no'), debes interpretar obligatoriamente que el usuario está completando el registro iniciado. Reconstruye internamente el comando completo basándote en la petición anterior de la conversación y derívalo de inmediato al 'TransactionAgentGlobal'. NUNCA delegues a otros agentes en estos casos.
 """
 
 transaction_agent_global = Agent(
