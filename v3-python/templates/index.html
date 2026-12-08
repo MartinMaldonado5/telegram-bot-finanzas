@@ -751,16 +751,161 @@
             color: var(--primary);
             background: rgba(139, 92, 246, 0.08);
         }
+
+        /* Estilos del Formulario de Login Web */
+        .login-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            padding: 0.35rem 0.9rem;
+            border-radius: 999px;
+            background: rgba(139, 92, 246, 0.1);
+            border: 1px solid rgba(139, 92, 246, 0.25);
+            color: #c4b5fd;
+            font-size: 0.78rem;
+            font-weight: 500;
+            margin-bottom: 1.5rem;
+        }
+        #web-login-form {
+            width: 100%;
+            text-align: left;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+        .input-icon-wrap {
+            position: relative;
+            display: flex;
+            align-items: center;
+        }
+        .input-icon-wrap > i.input-prefix {
+            position: absolute;
+            left: 1rem;
+            color: var(--text-muted);
+            font-size: 0.95rem;
+            pointer-events: none;
+        }
+        .input-icon-wrap .form-control {
+            padding-left: 2.75rem;
+            padding-right: 2.75rem;
+            margin-top: 0;
+        }
+        .btn-toggle-pass {
+            position: absolute;
+            right: 0.75rem;
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            cursor: pointer;
+            padding: 0.35rem;
+            font-size: 0.95rem;
+            transition: color 0.2s ease;
+        }
+        .btn-toggle-pass:hover {
+            color: var(--text-main);
+        }
+        .login-remember-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 0.84rem;
+            color: var(--text-muted);
+            margin-top: 0.15rem;
+        }
+        .login-remember-row label {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            cursor: pointer;
+            margin: 0;
+            text-transform: none;
+            letter-spacing: 0;
+            font-weight: 400;
+            color: var(--text-muted);
+        }
+        .login-remember-row input[type="checkbox"] {
+            accent-color: var(--primary);
+            width: 15px;
+            height: 15px;
+            cursor: pointer;
+        }
+        .login-error-box {
+            display: none;
+            align-items: center;
+            gap: 0.55rem;
+            padding: 0.75rem 0.95rem;
+            border-radius: 12px;
+            background: rgba(239, 68, 68, 0.1);
+            border: 1px solid rgba(239, 68, 68, 0.3);
+            color: #fca5a5;
+            font-size: 0.84rem;
+            font-weight: 500;
+        }
     </style>
 </head>
 <body>
 
 
+    <!-- Pantalla de Carga Inicial -->
+    <div id="loading-overlay">
+        <div class="spinner-ring"></div>
+        <p style="margin-top: 1.25rem; color: var(--text-muted); font-size: 0.9rem;">Verificando sesión...</p>
+    </div>
+
     <!-- Notificaciones flotantes -->
     <div id="toast-container"></div>
 
-    <!-- Pantalla de la Aplicación (Modo Personal Local) -->
-    <div class="container visible" id="app-screen" style="display: block;">
+    <!-- Pantalla de Login Web -->
+    <div id="login-screen" style="display: none;">
+        <div class="login-logo">
+            <i class="fa-solid fa-wallet"></i>
+        </div>
+        <div class="login-pill">
+            <i class="fa-solid fa-shield-halved"></i> Acceso privado · Sesión cifrada
+        </div>
+        <h1>Mis Finanzas</h1>
+        <p style="margin-bottom: 1.75rem;">Inicia sesión para gestionar tus ingresos, gastos, deudas y alertas en tiempo real.</p>
+
+        <form id="web-login-form" autocomplete="on">
+            <div class="form-group" style="margin-bottom: 0;">
+                <label for="login-username">Usuario</label>
+                <div class="input-icon-wrap">
+                    <i class="fa-solid fa-user input-prefix"></i>
+                    <input type="text" class="form-control" id="login-username" name="username" placeholder="Tu usuario" autocomplete="username" required>
+                </div>
+            </div>
+
+            <div class="form-group" style="margin-bottom: 0;">
+                <label for="login-password">Contraseña</label>
+                <div class="input-icon-wrap">
+                    <i class="fa-solid fa-lock input-prefix"></i>
+                    <input type="password" class="form-control" id="login-password" name="password" placeholder="••••••••" autocomplete="current-password" required>
+                    <button type="button" class="btn-toggle-pass" id="btn-toggle-pass" title="Mostrar u ocultar contraseña">
+                        <i class="fa-regular fa-eye"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="login-remember-row">
+                <label>
+                    <input type="checkbox" id="login-remember" checked>
+                    Mantener sesión iniciada (7 días)
+                </label>
+            </div>
+
+            <div id="login-error" class="login-error-box">
+                <i class="fa-solid fa-circle-exclamation"></i>
+                <span id="login-error-text">Usuario o contraseña incorrectos.</span>
+            </div>
+
+            <button type="submit" id="btn-web-login" class="btn" style="margin-top: 0.4rem;">
+                <i class="fa-solid fa-right-to-bracket"></i> Iniciar Sesión
+            </button>
+        </form>
+    </div>
+
+    <!-- Pantalla de la Aplicación -->
+    <div class="container" id="app-screen" style="display: none;">
         <div class="app-layout">
             <!-- Barra Lateral (Sidebar) -->
             <aside class="sidebar">
@@ -792,12 +937,15 @@
                 </ul>
                 <div class="sidebar-footer">
                     <div class="profile-badge" style="width: 100%; justify-content: center; background: rgba(16, 185, 129, 0.08); border-color: rgba(16, 185, 129, 0.25);">
-                        <i class="fa-solid fa-database" style="color: var(--success);"></i>
+                        <i class="fa-solid fa-user-shield" style="color: var(--success);"></i>
                         <span id="user-name" style="max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Modo Local · SQLite</span>
                     </div>
                     <div id="ws-status-badge" style="margin-top: 0.5rem; text-align: center; font-size: 0.75rem; color: var(--text-muted);">
                         <i class="fa-solid fa-circle" style="font-size: 0.55rem; color: var(--warning);"></i> Conectando WebSocket...
                     </div>
+                    <button class="btn-logout" id="btn-web-logout" style="display: none; width: 100%; justify-content: center; margin-top: 0.4rem;">
+                        <i class="fa-solid fa-right-from-bracket"></i> Cerrar sesión
+                    </button>
                 </div>
             </aside>
 
@@ -807,7 +955,7 @@
                 <header style="margin-bottom: 0.5rem;">
                     <div class="header-left">
                         <h1 id="page-title">Resumen General</h1>
-                        <p>Modo personal 100% local en SQLite · LangChain + OpenAI</p>
+                        <p>Panel financiero en tiempo real · SQLite + LangChain + OpenAI</p>
                     </div>
                 </header>
 
@@ -1455,13 +1603,28 @@
             }
         }
 
+        let authEnabled = false;
+        let wsReconnectTimer = null;
+        let graficosInicializados = false;
+
         function conectarWebSocket() {
+            if (wsReconnectTimer) {
+                clearTimeout(wsReconnectTimer);
+                wsReconnectTimer = null;
+            }
+            if (wsClient && (wsClient.readyState === WebSocket.OPEN || wsClient.readyState === WebSocket.CONNECTING)) {
+                return;
+            }
             const proto = location.protocol === "https:" ? "wss:" : "ws:";
             wsClient = new WebSocket(`${proto}//${location.host}/ws`);
             wsClient.onopen = () => actualizarEstadoWebSocket(true);
-            wsClient.onclose = () => {
+            wsClient.onclose = (ev) => {
                 actualizarEstadoWebSocket(false);
-                setTimeout(conectarWebSocket, 3000);
+                if (ev && ev.code === 1008) {
+                    mostrarPantallaLogin();
+                    return;
+                }
+                wsReconnectTimer = setTimeout(conectarWebSocket, 3000);
             };
             wsClient.onerror = () => actualizarEstadoWebSocket(false);
             wsClient.onmessage = async (event) => {
@@ -1484,17 +1647,153 @@
             };
         }
 
-        document.getElementById("month-filter").addEventListener("change", procesarYMostrarDatos);
+        function desconectarWebSocket() {
+            if (wsReconnectTimer) {
+                clearTimeout(wsReconnectTimer);
+                wsReconnectTimer = null;
+            }
+            if (wsClient) {
+                wsClient.onclose = null;
+                wsClient.close();
+                wsClient = null;
+            }
+        }
 
-        // Arranque inmediato en modo personal local
-        window.addEventListener("DOMContentLoaded", async () => {
+        function mostrarPantallaLogin() {
+            desconectarWebSocket();
+            const overlay = document.getElementById("loading-overlay");
+            const loginScreen = document.getElementById("login-screen");
+            const appScreen = document.getElementById("app-screen");
+            if (overlay) overlay.style.display = "none";
+            appScreen.classList.remove("visible");
+            appScreen.style.display = "none";
+            loginScreen.style.display = "flex";
+            loginScreen.classList.remove("hidden");
+            const userInput = document.getElementById("login-username");
+            if (userInput) setTimeout(() => userInput.focus(), 80);
+        }
+
+        async function mostrarPantallaApp(username, isAuthEnabled) {
+            const overlay = document.getElementById("loading-overlay");
+            const loginScreen = document.getElementById("login-screen");
+            const appScreen = document.getElementById("app-screen");
+            const userNameEl = document.getElementById("user-name");
+            const logoutBtn = document.getElementById("btn-web-logout");
+
+            authEnabled = !!isAuthEnabled;
+            if (userNameEl) {
+                userNameEl.innerText = isAuthEnabled ? (username || "Usuario") : "Modo Local · SQLite";
+            }
+            if (logoutBtn) {
+                logoutBtn.style.display = isAuthEnabled ? "inline-flex" : "none";
+            }
+
+            loginScreen.classList.add("hidden");
+            loginScreen.style.display = "none";
+            appScreen.style.display = "block";
+            setTimeout(() => appScreen.classList.add("visible"), 20);
+            if (overlay) overlay.style.display = "none";
+
             const today = new Date().toISOString().split('T')[0];
             const fechaInput = document.getElementById('fecha');
-            if (fechaInput) fechaInput.value = today;
+            if (fechaInput && !fechaInput.value) fechaInput.value = today;
 
-            inicializarGraficos();
+            if (!graficosInicializados) {
+                inicializarGraficos();
+                graficosInicializados = true;
+            }
             await Promise.all([cargarTransacciones(), cargarDeudas(), cargarRecordatorios()]);
             conectarWebSocket();
+        }
+
+        document.getElementById("month-filter").addEventListener("change", procesarYMostrarDatos);
+
+        // Toggle ver/ocultar contraseña
+        const btnTogglePass = document.getElementById("btn-toggle-pass");
+        if (btnTogglePass) {
+            btnTogglePass.addEventListener("click", () => {
+                const pwd = document.getElementById("login-password");
+                const icon = btnTogglePass.querySelector("i");
+                if (pwd.type === "password") {
+                    pwd.type = "text";
+                    icon.classList.remove("fa-eye");
+                    icon.classList.add("fa-eye-slash");
+                } else {
+                    pwd.type = "password";
+                    icon.classList.remove("fa-eye-slash");
+                    icon.classList.add("fa-eye");
+                }
+            });
+        }
+
+        // Submit formulario de login web
+        const webLoginForm = document.getElementById("web-login-form");
+        if (webLoginForm) {
+            webLoginForm.addEventListener("submit", async (e) => {
+                e.preventDefault();
+                const btn = document.getElementById("btn-web-login");
+                const errBox = document.getElementById("login-error");
+                const errText = document.getElementById("login-error-text");
+                const username = document.getElementById("login-username").value.trim();
+                const password = document.getElementById("login-password").value;
+                const remember = document.getElementById("login-remember").checked;
+
+                errBox.style.display = "none";
+                btn.disabled = true;
+                btn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Verificando...`;
+
+                try {
+                    const res = await fetch("/auth/login", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ username, password, remember }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (res.ok && data.ok) {
+                        document.getElementById("login-password").value = "";
+                        showToast(`Bienvenido, ${data.username}`, "success");
+                        await mostrarPantallaApp(data.username, true);
+                    } else {
+                        errText.innerText = data.detail || "Usuario o contraseña incorrectos.";
+                        errBox.style.display = "flex";
+                    }
+                } catch (err) {
+                    errText.innerText = "Error de conexión con el servidor.";
+                    errBox.style.display = "flex";
+                } finally {
+                    btn.disabled = false;
+                    btn.innerHTML = `<i class="fa-solid fa-right-to-bracket"></i> Iniciar Sesión`;
+                }
+            });
+        }
+
+        // Botón cerrar sesión
+        const btnWebLogout = document.getElementById("btn-web-logout");
+        if (btnWebLogout) {
+            btnWebLogout.addEventListener("click", async () => {
+                try {
+                    await fetch("/auth/logout", { method: "POST" });
+                } catch (_) {}
+                todasLasTransacciones = [];
+                showToast("Sesión cerrada", "success");
+                mostrarPantallaLogin();
+            });
+        }
+
+        // Arranque: consultar /auth/me para decidir entre Login Web o Dashboard directo (modo local)
+        window.addEventListener("DOMContentLoaded", async () => {
+            try {
+                const res = await fetch("/auth/me");
+                const authInfo = await res.json();
+                if (!authInfo.auth_enabled || authInfo.authenticated) {
+                    await mostrarPantallaApp(authInfo.username, authInfo.auth_enabled);
+                } else {
+                    mostrarPantallaLogin();
+                }
+            } catch (err) {
+                console.error("Error verificando sesión:", err);
+                mostrarPantallaLogin();
+            }
         });
 
         // Cancelar edición de transacción

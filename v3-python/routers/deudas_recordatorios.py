@@ -1,12 +1,13 @@
 import uuid
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from config import obtener_fecha_hora_lima
 from database import get_db
 from models import Deuda, Recordatorio
+from services.web_auth import require_web_auth
 from services.ws_manager import ws_manager
 
-router = APIRouter(tags=["Deudas y Recordatorios"])
+router = APIRouter(tags=["Deudas y Recordatorios"], dependencies=[Depends(require_web_auth)])
 
 
 @router.post("/deudas", status_code=201)

@@ -80,6 +80,15 @@ class Settings(BaseModel):
     user_display_name: str = Field(
         default_factory=lambda: os.getenv("USER_DISPLAY_NAME", "Usuario").strip("'\" ") or "Usuario"
     )
+    web_auth_username: str = Field(
+        default_factory=lambda: os.getenv("WEB_AUTH_USERNAME", "").strip("'\" ")
+    )
+    web_auth_password_hash: str = Field(
+        default_factory=lambda: os.getenv("WEB_AUTH_PASSWORD_HASH", "").strip("'\" ")
+    )
+    web_auth_secret: str = Field(
+        default_factory=lambda: os.getenv("WEB_AUTH_SECRET", "").strip("'\" ")
+    )
     db_path: Path = Field(
         default_factory=lambda: Path(
             os.getenv("FINANZAS_DB_PATH", str(BASE_DIR / "data" / "finanzas.db"))

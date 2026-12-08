@@ -22,3 +22,8 @@ async def index():
 @router.get("/favicon.ico", include_in_schema=False)
 async def favicon():
     return Response(content=FAVICON_SVG, media_type="image/svg+xml")
+
+
+@router.get("/health", include_in_schema=False)
+async def health():
+    return {"status": "ok"}

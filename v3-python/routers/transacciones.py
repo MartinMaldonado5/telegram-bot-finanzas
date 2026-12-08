@@ -1,6 +1,6 @@
 from typing import List, Optional
 
-from fastapi import APIRouter, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 
 from config import logger, obtener_fecha_hora_lima, settings
 from database import get_db
@@ -15,9 +15,10 @@ from services.ledger import (
     obtener_resumen_general,
 )
 from services.vision import analizar_recibo_con_ia
+from services.web_auth import require_web_auth
 from services.ws_manager import ws_manager
 
-router = APIRouter(tags=["Transacciones"])
+router = APIRouter(tags=["Transacciones"], dependencies=[Depends(require_web_auth)])
 
 
 @router.post("/transacciones", response_model=TransactionResponse, status_code=201)

@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 from bot.telegram_client import enviar_mensaje_telegram, run_telegram_polling
 from database import http_client, init_db
+from routers.auth import router as auth_router
 from routers.deudas_recordatorios import router as deudas_recordatorios_router
 from routers.transacciones import router as transacciones_router
 from routers.web_ui import router as web_ui_router
@@ -45,6 +46,7 @@ app = FastAPI(
 )
 
 app.include_router(web_ui_router)
+app.include_router(auth_router)
 app.include_router(transacciones_router)
 app.include_router(deudas_recordatorios_router)
 app.include_router(ws_router)
