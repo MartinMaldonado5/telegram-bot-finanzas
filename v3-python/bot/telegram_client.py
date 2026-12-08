@@ -1,6 +1,9 @@
 import asyncio
 import json
+import time
 from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
 
 from bot.agent import (
     ejecutar_agente_texto,
@@ -276,6 +279,7 @@ async def manejar_callback_query(cb: Dict[str, Any]) -> Dict[str, str]:
     payload = json.loads(draft["payload_json"])
 
     if action == "confirm":
+        t0 = time.perf_counter()
         tx = await insertar_transaccion(
             monto=float(payload["monto"]),
             tipo=payload["tipo"],
@@ -287,6 +291,7 @@ async def manejar_callback_query(cb: Dict[str, Any]) -> Dict[str, str]:
             media_hash=draft.get("media_hash"),
         )
         await actualizar_borrador_estado(draft_id, "confirmed")
+        t_db = time.perf_counter()
         await ws_manager.broadcast("transactions_updated", tx)
 
         resumen = await obtener_resumen_general()
@@ -301,6 +306,10 @@ async def manejar_callback_query(cb: Dict[str, Any]) -> Dict[str, str]:
         if message_id:
             await editar_mensaje_telegram(chat_id, message_id, texto_ok, reply_markup={"inline_keyboard": []})
         await guardar_mensaje_historial(chat_id, "assistant", f"Confirmado {tx['tipo']} S/ {tx['monto']:.2f} ({tx['categoria']})")
+        logger.info(
+            f"[PROFILING] Confirmacion boton ({draft_id}): sqlite={(t_db - t0) * 1000:.0f}ms "
+            f"total={(time.perf_counter() - t0) * 1000:.0f}ms"
+        )
         return {"status": "confirmed", "transaction_id": tx["id"]}
 
     if action == "cancel":
@@ -360,13 +369,40 @@ async def manejar_callback_query(cb: Dict[str, Any]) -> Dict[str, str]:
     return {"status": "ignored"}
 
 
-async def _enviar_preview_borrador(chat_id: int, draft: Dict[str, Any]) -> None:
+async def _enviar_preview_borrador(
+    chat_id: int,
+    draft: Dict[str, Any],
+    prefix: str = "",
+    status_msg_id: Optional[int] = None,
+) -> None:
     payload = draft["payload"]
-    await enviar_mensaje_telegram(
-        chat_id,
-        formatear_preview_borrador(draft),
-        reply_markup=construir_teclado_preview(draft["id"], payload["tipo"]),
-    )
+    text = f"{prefix}{formatear_preview_borrador(draft)}"
+    markup = construir_teclado_preview(draft["id"], payload["tipo"])
+    if status_msg_id:
+        await editar_mensaje_telegram(chat_id, status_msg_id, text, reply_markup=markup)
+    else:
+        await enviar_mensaje_telegram(chat_id, text, reply_markup=markup)
+
+
+async def _entregar_texto_o_error(
+    chat_id: int,
+    text: str,
+    status_msg_id: Optional[int] = None,
+) -> None:
+    if status_msg_id:
+        await editar_mensaje_telegram(chat_id, status_msg_id, text, reply_markup={"inline_keyboard": []})
+    else:
+        await enviar_mensaje_telegram(chat_id, text)
+
+
+async def _typing_loop(chat_id: int, stop_event: asyncio.Event) -> None:
+    """Mantiene vivo el indicador 'escribiendo...' en Telegram mientras dura el proceso."""
+    while not stop_event.is_set():
+        await enviar_accion_chat(chat_id, "typing")
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=4.0)
+        except asyncio.TimeoutError:
+            continue
 
 
 async def manejar_mensaje_telegram(msg: Dict[str, Any]) -> None:
@@ -388,181 +424,246 @@ async def manejar_mensaje_telegram(msg: Dict[str, Any]) -> None:
             f"🔓 *Chat autorizado en modo local*\nTu `chat_id` es `{chat_id}` (puedes fijarlo en `TELEGRAM_ALLOWED_CHAT_ID` en `.env`).",
         )
 
-    await enviar_accion_chat(chat_id, "typing")
+    t_msg_start = time.perf_counter()
 
-    # 1. Foto / captura de pantalla
-    if "photo" in msg:
-        file_id = msg["photo"][-1]["file_id"]
-        caption = (msg.get("caption") or "").strip()
-        photo_bytes = await descargar_archivo_telegram(file_id)
-        if not photo_bytes:
-            await enviar_mensaje_telegram(chat_id, "⚠️ No pude descargar la imagen de Telegram. Intenta de nuevo.")
-            return
-        try:
-            extracted = await analizar_recibo_con_ia(photo_bytes, "image/jpeg", caption=caption)
-            draft = await crear_borrador_transaccion(
-                chat_id=chat_id,
-                monto=extracted["monto"],
-                tipo=extracted["tipo"],
-                categoria=extracted["categoria"],
-                descripcion=extracted["descripcion"],
-                fecha=extracted["fecha"],
-                moneda_original=extracted.get("moneda_original", "PEN"),
-                monto_original=extracted.get("monto_original"),
-                media_hash=extracted.get("media_hash"),
-                duplicate_warning=extracted.get("duplicate_warning", ""),
+    # Atajos instantáneos locales sin mostrar estado temporal ni consumir OpenAI
+    raw_text = (msg.get("text") or "").strip()
+    if raw_text and not any(k in msg for k in ("photo", "document", "voice")):
+        cmd = raw_text.split()[0].lower()
+        if cmd in ("/start", "/ayuda", "/help"):
+            await enviar_mensaje_telegram(
+                chat_id,
+                "👋 *Bot de Finanzas Local (LangChain + OpenAI + SQLite)*\n\n"
+                "• Mándame una *captura* (Yape, Plin, banco, boleta) o *PDF* y te mostraré una vista previa con botones antes de guardar.\n"
+                "• Escríbeme o mándame un audio, ej. _'almuerzo 25 soles'_ o _'me pagaron 500'_.\n"
+                "• Atajo rápido: `/balance` para ver tu saldo al instante.",
             )
-            await guardar_mensaje_historial(chat_id, "user", f"[Captura] {caption}".strip())
-            await _enviar_preview_borrador(chat_id, draft)
-        except Exception as exc:
-            logger.error(f"Error analizando captura: {exc}", exc_info=True)
-            await enviar_mensaje_telegram(chat_id, f"⚠️ No pude analizar la captura: {exc}")
-        return
-
-    # 2. Documento PDF
-    if "document" in msg:
-        doc = msg["document"]
-        mime = (doc.get("mime_type") or "").lower()
-        file_name = doc.get("file_name", "comprobante.pdf")
-        if mime != "application/pdf" and not file_name.lower().endswith(".pdf"):
-            await enviar_mensaje_telegram(chat_id, "📄 Por ahora solo proceso documentos PDF o imágenes.")
             return
-        pdf_bytes = await descargar_archivo_telegram(doc["file_id"])
-        if not pdf_bytes:
-            await enviar_mensaje_telegram(chat_id, "⚠️ No pude descargar el PDF. Intenta de nuevo.")
-            return
-        try:
-            extracted = await analizar_recibo_con_ia(pdf_bytes, "application/pdf", caption=(msg.get("caption") or "").strip())
-            draft = await crear_borrador_transaccion(
-                chat_id=chat_id,
-                monto=extracted["monto"],
-                tipo=extracted["tipo"],
-                categoria=extracted["categoria"],
-                descripcion=extracted["descripcion"],
-                fecha=extracted["fecha"],
-                moneda_original=extracted.get("moneda_original", "PEN"),
-                monto_original=extracted.get("monto_original"),
-                media_hash=extracted.get("media_hash"),
-                duplicate_warning=extracted.get("duplicate_warning", ""),
+        if cmd == "/balance":
+            resumen = await obtener_resumen_general()
+            await enviar_mensaje_telegram(
+                chat_id,
+                f"💼 *Resumen actual*\n"
+                f"• Ingresos: *S/ {resumen['total_ingresos']:.2f}*\n"
+                f"• Egresos: *S/ {resumen['total_egresos']:.2f}*\n"
+                f"• Balance Neto: *S/ {resumen['balance_neto']:.2f}*",
             )
-            await guardar_mensaje_historial(chat_id, "user", f"[PDF: {file_name}]")
-            await _enviar_preview_borrador(chat_id, draft)
-        except Exception as exc:
-            logger.error(f"Error analizando PDF: {exc}", exc_info=True)
-            await enviar_mensaje_telegram(chat_id, f"⚠️ No pude procesar el PDF: {exc}")
-        return
-
-    # 3. Nota de voz
-    texto_usuario = (msg.get("text") or "").strip()
-    prefix_voz = ""
-    if "voice" in msg:
-        voice = msg["voice"]
-        audio_bytes = await descargar_archivo_telegram(voice["file_id"])
-        if not audio_bytes:
-            await enviar_mensaje_telegram(chat_id, "⚠️ No pude descargar la nota de voz.")
-            return
-        try:
-            texto_usuario = await transcribir_audio_openai(audio_bytes, voice.get("mime_type", "audio/ogg"))
-            if not texto_usuario:
-                await enviar_mensaje_telegram(chat_id, "🎙️ No logré entender el audio. ¿Puedes repetirlo o escribirlo?")
-                return
-            prefix_voz = f'🎙️ *Entendí:* "{texto_usuario}"\n\n'
-        except Exception as exc:
-            logger.error(f"Error transcribiendo audio: {exc}", exc_info=True)
-            await enviar_mensaje_telegram(chat_id, f"⚠️ Error transcribiendo audio: {exc}")
             return
 
-    if not texto_usuario:
-        await enviar_mensaje_telegram(chat_id, "Envíame un texto, nota de voz, foto/captura o PDF.")
-        return
-
-    # Atajos instantáneos locales sin consumir OpenAI
-    cmd = texto_usuario.split()[0].lower()
-    if cmd in ("/start", "/ayuda", "/help"):
-        await enviar_mensaje_telegram(
-            chat_id,
-            "👋 *Bot de Finanzas Local (LangChain + OpenAI + SQLite)*\n\n"
-            "• Mándame una *captura* (Yape, Plin, banco, boleta) o *PDF* y te mostraré una vista previa con botones antes de guardar.\n"
-            "• Escríbeme o mándame un audio, ej. _'almuerzo 25 soles'_ o _'me pagaron 500'_.\n"
-            "• Atajo rápido: `/balance` para ver tu saldo al instante.",
-        )
-        return
-    if cmd == "/balance":
-        resumen = await obtener_resumen_general()
-        await enviar_mensaje_telegram(
-            chat_id,
-            f"💼 *Resumen actual*\n"
-            f"• Ingresos: *S/ {resumen['total_ingresos']:.2f}*\n"
-            f"• Egresos: *S/ {resumen['total_egresos']:.2f}*\n"
-            f"• Balance Neto: *S/ {resumen['balance_neto']:.2f}*",
-        )
-        return
+    stop_typing = asyncio.Event()
+    typing_task = asyncio.create_task(_typing_loop(chat_id, stop_typing))
+    status_msg_id: Optional[int] = None
 
     try:
-        respuesta, drafts = await ejecutar_agente_texto(chat_id, texto_usuario)
-    except Exception as exc:
-        logger.error(f"Error ejecutando agente LangChain/OpenAI: {exc}", exc_info=True)
-        await enviar_mensaje_telegram(chat_id, f"⚠️ Error procesando tu mensaje: {exc}")
-        return
+        # 1. Foto / captura de pantalla
+        if "photo" in msg:
+            status_res = await enviar_mensaje_telegram(chat_id, "📸 _Analizando captura..._")
+            status_msg_id = status_res.get("message_id") if status_res else None
 
-    await guardar_mensaje_historial(chat_id, "user", texto_usuario)
-    if drafts:
-        if prefix_voz:
-            await enviar_mensaje_telegram(chat_id, prefix_voz.strip())
-        for d in drafts:
-            await _enviar_preview_borrador(chat_id, d)
-        await guardar_mensaje_historial(chat_id, "assistant", f"Vista previa enviada ({len(drafts)} movimiento/s).")
-    else:
-        final_msg = f"{prefix_voz}{respuesta or 'Listo.'}"
-        await guardar_mensaje_historial(chat_id, "assistant", respuesta or "Listo.")
-        await enviar_mensaje_telegram(chat_id, final_msg)
+            photos = msg["photo"]
+            file_id = photos[-2]["file_id"] if len(photos) >= 2 else photos[-1]["file_id"]
+            caption = (msg.get("caption") or "").strip()
+            t_dl = time.perf_counter()
+            photo_bytes = await descargar_archivo_telegram(file_id)
+            dl_ms = (time.perf_counter() - t_dl) * 1000
+            if not photo_bytes:
+                await _entregar_texto_o_error(chat_id, "⚠️ No pude descargar la imagen de Telegram. Intenta de nuevo.", status_msg_id)
+                return
+            try:
+                t_ia = time.perf_counter()
+                extracted = await analizar_recibo_con_ia(photo_bytes, "image/jpeg", caption=caption)
+                ia_ms = (time.perf_counter() - t_ia) * 1000
+                t_db = time.perf_counter()
+                draft = await crear_borrador_transaccion(
+                    chat_id=chat_id,
+                    monto=extracted["monto"],
+                    tipo=extracted["tipo"],
+                    categoria=extracted["categoria"],
+                    descripcion=extracted["descripcion"],
+                    fecha=extracted["fecha"],
+                    moneda_original=extracted.get("moneda_original", "PEN"),
+                    monto_original=extracted.get("monto_original"),
+                    media_hash=extracted.get("media_hash"),
+                    duplicate_warning=extracted.get("duplicate_warning", ""),
+                )
+                await guardar_mensaje_historial(chat_id, "user", f"[Captura] {caption}".strip())
+                db_ms = (time.perf_counter() - t_db) * 1000
+                t_send = time.perf_counter()
+                await _enviar_preview_borrador(chat_id, draft, status_msg_id=status_msg_id)
+                send_ms = (time.perf_counter() - t_send) * 1000
+                total_ms = (time.perf_counter() - t_msg_start) * 1000
+                logger.info(
+                    f"[PROFILING] Captura ({len(photo_bytes)}B): descarga_tg={dl_ms:.0f}ms "
+                    f"openai_vision={ia_ms:.0f}ms sqlite={db_ms:.0f}ms envio_tg={send_ms:.0f}ms total={total_ms:.0f}ms"
+                )
+            except Exception as exc:
+                logger.error(f"Error analizando captura: {exc}", exc_info=True)
+                await _entregar_texto_o_error(chat_id, f"⚠️ No pude analizar la captura: {exc}", status_msg_id)
+            return
+
+        # 2. Documento PDF
+        if "document" in msg:
+            doc = msg["document"]
+            mime = (doc.get("mime_type") or "").lower()
+            file_name = doc.get("file_name", "comprobante.pdf")
+            if mime != "application/pdf" and not file_name.lower().endswith(".pdf"):
+                await enviar_mensaje_telegram(chat_id, "📄 Por ahora solo proceso documentos PDF o imágenes.")
+                return
+            status_res = await enviar_mensaje_telegram(chat_id, "📄 _Analizando el documento PDF..._")
+            status_msg_id = status_res.get("message_id") if status_res else None
+
+            t_dl = time.perf_counter()
+            pdf_bytes = await descargar_archivo_telegram(doc["file_id"])
+            dl_ms = (time.perf_counter() - t_dl) * 1000
+            if not pdf_bytes:
+                await _entregar_texto_o_error(chat_id, "⚠️ No pude descargar el PDF. Intenta de nuevo.", status_msg_id)
+                return
+            try:
+                t_ia = time.perf_counter()
+                extracted = await analizar_recibo_con_ia(pdf_bytes, "application/pdf", caption=(msg.get("caption") or "").strip())
+                ia_ms = (time.perf_counter() - t_ia) * 1000
+                draft = await crear_borrador_transaccion(
+                    chat_id=chat_id,
+                    monto=extracted["monto"],
+                    tipo=extracted["tipo"],
+                    categoria=extracted["categoria"],
+                    descripcion=extracted["descripcion"],
+                    fecha=extracted["fecha"],
+                    moneda_original=extracted.get("moneda_original", "PEN"),
+                    monto_original=extracted.get("monto_original"),
+                    media_hash=extracted.get("media_hash"),
+                    duplicate_warning=extracted.get("duplicate_warning", ""),
+                )
+                await guardar_mensaje_historial(chat_id, "user", f"[PDF: {file_name}]")
+                await _enviar_preview_borrador(chat_id, draft, status_msg_id=status_msg_id)
+                logger.info(
+                    f"[PROFILING] PDF ({len(pdf_bytes)}B): descarga_tg={dl_ms:.0f}ms "
+                    f"openai={ia_ms:.0f}ms total={(time.perf_counter() - t_msg_start) * 1000:.0f}ms"
+                )
+            except Exception as exc:
+                logger.error(f"Error analizando PDF: {exc}", exc_info=True)
+                await _entregar_texto_o_error(chat_id, f"⚠️ No pude procesar el PDF: {exc}", status_msg_id)
+            return
+
+        # 3. Nota de voz o texto
+        texto_usuario = raw_text
+        prefix_voz = ""
+        dl_audio_ms = 0.0
+        stt_ms = 0.0
+
+        if "voice" in msg:
+            status_res = await enviar_mensaje_telegram(chat_id, "🎙️ _Escuchando nota de voz..._")
+            status_msg_id = status_res.get("message_id") if status_res else None
+            voice = msg["voice"]
+            t_dl = time.perf_counter()
+            audio_bytes = await descargar_archivo_telegram(voice["file_id"])
+            dl_audio_ms = (time.perf_counter() - t_dl) * 1000
+            if not audio_bytes:
+                await _entregar_texto_o_error(chat_id, "⚠️ No pude descargar la nota de voz.", status_msg_id)
+                return
+            try:
+                t_stt = time.perf_counter()
+                texto_usuario = await transcribir_audio_openai(audio_bytes, voice.get("mime_type", "audio/ogg"))
+                stt_ms = (time.perf_counter() - t_stt) * 1000
+                if not texto_usuario:
+                    await _entregar_texto_o_error(
+                        chat_id,
+                        "🎙️ No logré entender el audio. ¿Puedes repetirlo o escribirlo?",
+                        status_msg_id,
+                    )
+                    return
+                prefix_voz = f'🎙️ *Entendí:* "{texto_usuario}"\n\n'
+            except Exception as exc:
+                logger.error(f"Error transcribiendo audio: {exc}", exc_info=True)
+                await _entregar_texto_o_error(chat_id, f"⚠️ Error transcribiendo audio: {exc}", status_msg_id)
+                return
+        elif texto_usuario:
+            status_res = await enviar_mensaje_telegram(chat_id, "💭 _Procesando..._")
+            status_msg_id = status_res.get("message_id") if status_res else None
+
+        if not texto_usuario:
+            await enviar_mensaje_telegram(chat_id, "Envíame un texto, nota de voz, foto/captura o PDF.")
+            return
+
+        try:
+            t_ia = time.perf_counter()
+            respuesta, drafts = await ejecutar_agente_texto(chat_id, texto_usuario)
+            ia_ms = (time.perf_counter() - t_ia) * 1000
+        except Exception as exc:
+            logger.error(f"Error ejecutando agente LangChain/OpenAI: {exc}", exc_info=True)
+            await _entregar_texto_o_error(chat_id, f"⚠️ Error procesando tu mensaje: {exc}", status_msg_id)
+            return
+
+        t_out = time.perf_counter()
+        await guardar_mensaje_historial(chat_id, "user", texto_usuario)
+        if drafts:
+            await _enviar_preview_borrador(chat_id, drafts[0], prefix=prefix_voz, status_msg_id=status_msg_id)
+            for extra in drafts[1:]:
+                await _enviar_preview_borrador(chat_id, extra)
+            await guardar_mensaje_historial(chat_id, "assistant", f"Vista previa enviada ({len(drafts)} movimiento/s).")
+        else:
+            final_msg = f"{prefix_voz}{respuesta or 'Listo.'}"
+            await guardar_mensaje_historial(chat_id, "assistant", respuesta or "Listo.")
+            await _entregar_texto_o_error(chat_id, final_msg, status_msg_id)
+        logger.info(
+            f"[PROFILING] Mensaje texto/voz: descarga_audio={dl_audio_ms:.0f}ms stt={stt_ms:.0f}ms "
+            f"ia={ia_ms:.0f}ms envio_y_sqlite={(time.perf_counter() - t_out) * 1000:.0f}ms "
+            f"total={(time.perf_counter() - t_msg_start) * 1000:.0f}ms"
+        )
+    finally:
+        stop_typing.set()
+        typing_task.cancel()
+        try:
+            await typing_task
+        except asyncio.CancelledError:
+            pass
 
 
 async def run_telegram_polling(stop_event: asyncio.Event) -> None:
-    """Ejecuta Long Polling (getUpdates) en local sin webhooks ni ngrok."""
+    """Ejecuta Long Polling (getUpdates) en local con cliente HTTP dedicado."""
     if not _telegram_configured():
         logger.warning("Polling de Telegram omitido: falta TELEGRAM_BOT_TOKEN en .env")
         return
 
-    # Limpiar cualquier webhook previo (ej. despliegue antiguo en Cloud Run) para evitar 409 Conflict
-    try:
-        await http_client.post(
-            f"{settings.telegram_api_url}/deleteWebhook",
-            json={"drop_pending_updates": False},
-            timeout=10.0,
-        )
-    except Exception as exc:
-        logger.warning(f"No se pudo limpiar webhook previo de Telegram: {exc}")
-
-    logger.info("Telegram Long Polling iniciado.")
-    offset = 0
-    while not stop_event.is_set():
+    async with httpx.AsyncClient(timeout=35.0) as polling_client:
+        # Limpiar cualquier webhook previo (ej. despliegue antiguo en Cloud Run) para evitar 409 Conflict
         try:
-            res = await http_client.get(
-                f"{settings.telegram_api_url}/getUpdates",
-                params={
-                    "offset": offset,
-                    "timeout": 25,
-                    "allowed_updates": json.dumps(["message", "callback_query"]),
-                },
-                timeout=35.0,
+            await polling_client.post(
+                f"{settings.telegram_api_url}/deleteWebhook",
+                json={"drop_pending_updates": False},
+                timeout=10.0,
             )
-            if res.status_code != 200:
-                logger.warning(f"Telegram getUpdates HTTP {res.status_code}: {res.text[:200]}")
-                await asyncio.sleep(3)
-                continue
-
-            updates = res.json().get("result", [])
-            for upd in updates:
-                offset = max(offset, upd["update_id"] + 1)
-                if "callback_query" in upd:
-                    asyncio.create_task(manejar_callback_query(upd["callback_query"]))
-                elif "message" in upd:
-                    asyncio.create_task(manejar_mensaje_telegram(upd["message"]))
-        except asyncio.CancelledError:
-            break
         except Exception as exc:
-            logger.error(f"Error en polling de Telegram: {exc}")
-            await asyncio.sleep(3)
+            logger.warning(f"No se pudo limpiar webhook previo de Telegram: {exc}")
 
-    logger.info("Telegram Long Polling detenido.")
+        logger.info("Telegram Long Polling iniciado.")
+        offset = 0
+        while not stop_event.is_set():
+            try:
+                res = await polling_client.get(
+                    f"{settings.telegram_api_url}/getUpdates",
+                    params={
+                        "offset": offset,
+                        "timeout": 25,
+                        "allowed_updates": json.dumps(["message", "callback_query"]),
+                    },
+                )
+                if res.status_code != 200:
+                    logger.warning(f"Telegram getUpdates HTTP {res.status_code}: {res.text[:200]}")
+                    await asyncio.sleep(3)
+                    continue
+
+                updates = res.json().get("result", [])
+                for upd in updates:
+                    offset = max(offset, upd["update_id"] + 1)
+                    if "callback_query" in upd:
+                        asyncio.create_task(manejar_callback_query(upd["callback_query"]))
+                    elif "message" in upd:
+                        asyncio.create_task(manejar_mensaje_telegram(upd["message"]))
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                logger.error(f"Error en polling de Telegram: {exc}")
+                await asyncio.sleep(3)
+
+        logger.info("Telegram Long Polling detenido.")

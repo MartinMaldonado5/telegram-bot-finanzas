@@ -87,6 +87,9 @@ def test_api_crud_and_csv_xlsx_export():
         assert home.status_code == 200
         assert "Modo Local" in home.text
 
+        fav = client.get("/favicon.ico")
+        assert fav.status_code == 200
+
         res_tx = client.post(
             "/transacciones",
             json={

@@ -1,0 +1,31 @@
+services:
+  finanzas-bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: finanzas-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - FINANZAS_DB_PATH=/app/data/finanzas.db
+    ports:
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - ./data:/app/data
+    networks:
+      - finanzas_isolated_net
+    mem_limit: 512m
+    cpus: "1.0"
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/resumen', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+networks:
+  finanzas_isolated_net:
+    driver: bridge

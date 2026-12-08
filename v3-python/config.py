@@ -21,6 +21,9 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
+# Evitar que httpx registre URLs con el token de Telegram en logs INFO
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpx2").setLevel(logging.WARNING)
 logger = logging.getLogger("finanzas-local")
 
 
@@ -96,5 +99,7 @@ settings = Settings()
 
 if not settings.telegram_bot_token or settings.telegram_bot_token.startswith("PEGA_AQUI"):
     logger.warning("Falta TELEGRAM_BOT_TOKEN válido en .env; el polling de Telegram permanecerá desactivado.")
+elif ":" not in settings.telegram_bot_token:
+    logger.warning("TELEGRAM_BOT_TOKEN parece incompleto (debe incluir el prefijo numérico '<bot_id>:<token>' de @BotFather).")
 if not settings.openai_api_key or settings.openai_api_key.startswith("PEGA_AQUI"):
     logger.warning("Falta OPENAI_API_KEY válido en .env; las llamadas de IA fallarán.")

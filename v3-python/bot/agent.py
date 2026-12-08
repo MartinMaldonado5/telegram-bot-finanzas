@@ -1,5 +1,7 @@
+from functools import lru_cache
 import io
 import json
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -13,20 +15,26 @@ from database import get_db
 TOOLS_BY_NAME = {t.name: t for t in ALL_TOOLS}
 
 
+@lru_cache(maxsize=4)
+def _build_openai_async_client(api_key: str) -> AsyncOpenAI:
+    return AsyncOpenAI(api_key=api_key)
+
+
+@lru_cache(maxsize=4)
+def _build_chat_llm_with_tools(model: str, api_key: str):
+    return ChatOpenAI(model=model, api_key=api_key, temperature=0.2).bind_tools(ALL_TOOLS)
+
+
 def _get_openai_async_client() -> AsyncOpenAI:
     if not settings.openai_api_key or settings.openai_api_key.startswith("PEGA_AQUI"):
         raise ValueError("Falta OPENAI_API_KEY válida en .env")
-    return AsyncOpenAI(api_key=settings.openai_api_key)
+    return _build_openai_async_client(settings.openai_api_key)
 
 
-def _get_chat_llm() -> ChatOpenAI:
+def _get_chat_llm_with_tools():
     if not settings.openai_api_key or settings.openai_api_key.startswith("PEGA_AQUI"):
         raise ValueError("Falta OPENAI_API_KEY válida en .env")
-    return ChatOpenAI(
-        model=settings.openai_model,
-        api_key=settings.openai_api_key,
-        temperature=0.2,
-    )
+    return _build_chat_llm_with_tools(settings.openai_model, settings.openai_api_key)
 
 
 async def guardar_mensaje_historial(chat_id: int, role: str, text: str) -> None:
@@ -104,8 +112,8 @@ async def ejecutar_agente_texto(
     Ejecuta un único agente LangChain + OpenAI con tool calling directo (1–2 llamadas máx.).
     Retorna (texto_respuesta, borradores_creados).
     """
-    llm = llm_override or _get_chat_llm()
-    llm_with_tools = llm.bind_tools(ALL_TOOLS)
+    t0 = time.perf_counter()
+    llm_with_tools = llm_override.bind_tools(ALL_TOOLS) if llm_override is not None else _get_chat_llm_with_tools()
 
     historial = await obtener_historial_reciente(chat_id, limite=8)
     messages: List[Any] = [SystemMessage(content=_construir_system_prompt())]
@@ -150,5 +158,7 @@ async def ejecutar_agente_texto(
     finally:
         current_chat_id_var.reset(token_chat)
         created_drafts_var.reset(token_drafts)
+        total_ms = (time.perf_counter() - t0) * 1000
+        logger.info(f"[PROFILING] Agente texto: total={total_ms:.0f}ms drafts={len(drafts)}")
 
     return final_text.strip(), drafts
