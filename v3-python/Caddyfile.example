@@ -1,0 +1,14 @@
+# Plantilla de Caddyfile para produccion en VPS con HTTPS automatico y Basic Auth
+# Copia este archivo como Caddyfile en /opt/telegram-bot-finanzas/Caddyfile
+# y genera el hash con: docker run --rm caddy:2-alpine caddy hash-password --plaintext "TU_CLAVE"
+
+botfinanzaslima.tech {
+    basic_auth {
+        martin $2a$14$REEMPLAZAR_CON_HASH_DE_CADDY
+    }
+    reverse_proxy finanzas-bot:8001
+}
+
+www.botfinanzaslima.tech {
+    redir https://botfinanzaslima.tech{uri} permanent
+}

@@ -10,6 +10,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 v3-python/data/
+v3-python/Caddyfile
+v3-python/caddy_data/
+v3-python/caddy_config/
 *.db
 *.sqlite
 *.sqlite3

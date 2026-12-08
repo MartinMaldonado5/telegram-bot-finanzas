@@ -26,6 +26,29 @@ services:
       retries: 3
       start_period: 15s
 
+  caddy:
+    image: caddy:2-alpine
+    container_name: finanzas-caddy
+    profiles:
+      - domain
+    restart: unless-stopped
+    depends_on:
+      finanzas-bot:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy_data:/data
+      - ./caddy_config:/config
+    networks:
+      - finanzas_isolated_net
+    mem_limit: 128m
+    cpus: "0.5"
+    security_opt:
+      - no-new-privileges:true
+
 networks:
   finanzas_isolated_net:
     driver: bridge
