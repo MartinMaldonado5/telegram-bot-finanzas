@@ -759,20 +759,8 @@
     <!-- Notificaciones flotantes -->
     <div id="toast-container"></div>
 
-    <!-- Pantalla de Login -->
-    <div id="login-screen" style="display: none;">
-        <div class="login-logo">
-            <i class="fa-solid fa-wallet"></i>
-        </div>
-        <h1>Mis Finanzas</h1>
-        <p>Monitorea tus ingresos y egresos de forma segura en tu propio espacio privado y encriptado en Google Cloud.</p>
-        <button id="btn-login" class="google-btn">
-            <i class="fa-brands fa-google"></i> Iniciar Sesión con Google
-        </button>
-    </div>
-
-    <!-- Pantalla de la Aplicación -->
-    <div class="container" id="app-screen">
+    <!-- Pantalla de la Aplicación (Modo Personal Local) -->
+    <div class="container visible" id="app-screen" style="display: block;">
         <div class="app-layout">
             <!-- Barra Lateral (Sidebar) -->
             <aside class="sidebar">
@@ -803,13 +791,13 @@
                     </li>
                 </ul>
                 <div class="sidebar-footer">
-                    <div class="profile-badge" style="width: 100%; justify-content: center; background: rgba(255,255,255,0.02);">
-                        <img id="user-photo" src="" alt="Foto de perfil">
-                        <span id="user-name" style="max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Cargando...</span>
+                    <div class="profile-badge" style="width: 100%; justify-content: center; background: rgba(16, 185, 129, 0.08); border-color: rgba(16, 185, 129, 0.25);">
+                        <i class="fa-solid fa-database" style="color: var(--success);"></i>
+                        <span id="user-name" style="max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Modo Local · SQLite</span>
                     </div>
-                    <button class="btn-logout" id="btn-logout" style="width: 100%; justify-content: center; margin-top: 0.5rem;">
-                        <i class="fa-solid fa-right-from-bracket"></i> Salir
-                    </button>
+                    <div id="ws-status-badge" style="margin-top: 0.5rem; text-align: center; font-size: 0.75rem; color: var(--text-muted);">
+                        <i class="fa-solid fa-circle" style="font-size: 0.55rem; color: var(--warning);"></i> Conectando WebSocket...
+                    </div>
                 </div>
             </aside>
 
@@ -819,7 +807,7 @@
                 <header style="margin-bottom: 0.5rem;">
                     <div class="header-left">
                         <h1 id="page-title">Resumen General</h1>
-                        <p>Espacio personal 100% privado en Firestore</p>
+                        <p>Modo personal 100% local en SQLite · LangChain + OpenAI</p>
                     </div>
                 </header>
 
@@ -943,7 +931,17 @@
 
                         <!-- Historial -->
                         <div class="section-card">
-                            <h2><span><i class="fa-solid fa-list-ul"></i> Historial Reciente</span></h2>
+                            <h2 style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+                                <span><i class="fa-solid fa-list-ul"></i> Historial Reciente</span>
+                                <span style="display:inline-flex; gap:0.45rem;">
+                                    <a href="/transacciones/exportar?formato=csv" class="btn-edit-item" style="text-decoration:none; border:1px solid var(--card-border); padding:0.35rem 0.65rem; font-size:0.78rem; color:var(--text-main);" title="Exportar CSV">
+                                        <i class="fa-solid fa-file-csv" style="color:var(--success);"></i> CSV
+                                    </a>
+                                    <a href="/transacciones/exportar?formato=xlsx" class="btn-edit-item" style="text-decoration:none; border:1px solid var(--card-border); padding:0.35rem 0.65rem; font-size:0.78rem; color:var(--text-main);" title="Exportar Excel">
+                                        <i class="fa-solid fa-file-excel" style="color:#22c55e;"></i> Excel
+                                    </a>
+                                </span>
+                            </h2>
                             
                             <!-- Acordeón de Búsqueda Avanzada -->
                             <div style="margin-bottom: 1.25rem; border: 1px solid var(--card-border); border-radius: 16px; background: rgba(0, 0, 0, 0.2); overflow: hidden;">
@@ -1087,33 +1085,14 @@
                     <div class="main-grid">
                         <!-- Telegram -->
                         <div class="section-card">
-                            <h2><span><i class="fa-brands fa-telegram" style="color:#229ED9; font-size:1.2rem;"></i> Vincular Telegram 🤖</span></h2>
-                            <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 1.25rem;">
-                                ¡Controla tus finanzas enviando mensajes de texto o notas de voz a tu asistente inteligente en Telegram!
+                            <h2><span><i class="fa-brands fa-telegram" style="color:#229ED9; font-size:1.2rem;"></i> Bot Local de Telegram 🤖</span></h2>
+                            <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.55; margin-bottom: 1rem;">
+                                El bot funciona en local con <strong>Long Polling</strong> automático (sin ngrok ni Cloud Run) y protección por <code>TELEGRAM_ALLOWED_CHAT_ID</code>.
                             </p>
-                            
-                            <!-- Botones -->
-                            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
-                                <button id="btn-telegram-code" class="btn" style="flex: 1; min-width: 140px; background:#229ED9; box-shadow:0 4px 15px rgba(34,158,217,0.3); margin-top:0;">
-                                    <i class="fa-solid fa-key"></i> Generar Código
-                                </button>
-                                <a href="https://t.me/finanzaslima_bot" target="_blank" class="btn" style="flex: 1; min-width: 140px; background: rgba(34,158,217,0.1); border: 1px solid rgba(34,158,217,0.3); color: #229ED9; box-shadow: none; margin-top:0; text-decoration:none; display:inline-flex; justify-content:center; align-items:center;">
-                                    <i class="fa-brands fa-telegram"></i> Ir al Bot
-                                </a>
-                            </div>
-
-                            <!-- Código de Vinculación -->
-                            <div id="telegram-code-display" style="display:none; margin-top:1.25rem; text-align:center; padding:1.2rem; background:rgba(34, 158, 217, 0.05); border-radius:18px; border:1px dashed rgba(34, 158, 217, 0.3);">
-                                <span style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:0.25rem;">Código de Vinculación:</span>
-                                <strong id="telegram-code-text" style="font-size:1.8rem; letter-spacing:4px; color:#229ED9; display:block; margin-bottom:0.75rem;">------</strong>
-                                
-                                <p style="font-size:0.78rem; color:var(--text-muted); margin-bottom:0.75rem; line-height:1.4;">
-                                    Envía el código al bot de Telegram, o haz clic en el siguiente botón para vincular de forma automática:
-                                </p>
-                                
-                                <a id="btn-telegram-deeplink" href="https://t.me/finanzaslima_bot" target="_blank" class="btn" style="background:#10b981; box-shadow:0 4px 15px rgba(16,185,129,0.3); margin-top:0.25rem; text-decoration:none; display:inline-flex; width:100%; padding:0.75rem; font-size:0.9rem; justify-content:center; align-items:center; border-radius:12px; font-weight:600;">
-                                    <i class="fa-solid fa-bolt"></i> Vincular en 1 Clic
-                                </a>
+                            <div style="padding:1rem; background:rgba(34, 158, 217, 0.06); border-radius:14px; border:1px solid rgba(34, 158, 217, 0.25); font-size:0.82rem; color:var(--text-main); line-height:1.6;">
+                                <div>• <strong>Capturas / Boletas / PDFs:</strong> detecta ingreso o egreso, avisa duplicados y muestra botones de vista previa antes de guardar.</div>
+                                <div>• <strong>Texto o Notas de voz:</strong> procesado con LangChain + OpenAI API en ~1–2 s.</div>
+                                <div>• <strong>Comandos rápidos:</strong> <code>/start</code>, <code>/balance</code></div>
                             </div>
                         </div>
 
@@ -1121,19 +1100,19 @@
                         <div class="section-card">
                             <h2><span><i class="fa-solid fa-camera"></i> Escáner de Recibos con IA 📸</span></h2>
                             <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 1.25rem;">
-                                Sube una foto de tu boleta, ticket o recibo físico. Nuestro cerebro **Gemini 3.1 Flash Lite** extraerá el comercio, fecha, total y registrará el gasto en 1 segundo.
+                                Sube una captura (Yape, Plin, transferencia) o boleta/PDF. <strong>OpenAI Vision (LangChain)</strong> detecta si es ingreso o egreso y lo registra en SQLite.
                             </p>
                             <div id="drop-zone" style="border: 2px dashed rgba(139, 92, 246, 0.3); border-radius: 18px; padding: 2rem 1.5rem; text-align: center; cursor: pointer; background: rgba(139, 92, 246, 0.02); transition: all 0.3s ease; position: relative;">
-                                <input type="file" id="receipt-file" accept="image/*" style="display: none;">
+                                <input type="file" id="receipt-file" accept="image/*,.pdf" style="display: none;">
                                 <div id="drop-zone-content">
                                     <i class="fa-solid fa-cloud-arrow-up" style="font-size: 2.2rem; color: var(--primary); margin-bottom: 0.75rem; text-shadow: 0 0 10px var(--primary-glow);"></i>
-                                    <strong style="display: block; font-size: 0.9rem; margin-bottom: 0.25rem;">Arrastra tu recibo aquí</strong>
+                                    <strong style="display: block; font-size: 0.9rem; margin-bottom: 0.25rem;">Arrastra tu captura o PDF aquí</strong>
                                     <span style="font-size: 0.75rem; color: var(--text-muted);">o haz clic para explorar tus archivos</span>
                                 </div>
                                 <div id="drop-zone-loading" style="display: none;">
                                     <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 2.2rem; color: var(--primary); margin-bottom: 0.75rem;"></i>
-                                    <strong style="display: block; font-size: 0.9rem; margin-bottom: 0.25rem;">Analizando con Gemini...</strong>
-                                    <span style="font-size: 0.75rem; color: var(--text-muted);">Leyendo comercio, montos y categoría...</span>
+                                    <strong style="display: block; font-size: 0.9rem; margin-bottom: 0.25rem;">Analizando con OpenAI Vision...</strong>
+                                    <span style="font-size: 0.75rem; color: var(--text-muted);">Leyendo comercio, tipo, montos y categoría...</span>
                                 </div>
                             </div>
                         </div>
@@ -1143,55 +1122,13 @@
         </div>
     </div>
 
-    <!-- IMPORTAR SDK DE FIREBASE PARA GOOGLE SIGN-IN Y FIRESTORE REALTIME -->
+    <!-- SINCRONIZACIÓN LOCAL CON FASTAPI + WEBSOCKETS + SQLITE -->
     <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getAuth, signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-        import { getFirestore, collection, query, orderBy, onSnapshot, enableMultiTabIndexedDbPersistence } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
-
-        const firebaseConfig = {
-            apiKey: "AIzaSyD7IWFpmZw4ZkwNuX0_CRaf8UHdwiEV8P0",
-            authDomain: "finanzaslima.online",
-            projectId: "proyecto1-497920",
-            storageBucket: "proyecto1-497920.firebasestorage.app",
-            messagingSenderId: "330735838618",
-            appId: "1:330735838618:web:15c04f3d011a9e73d98623"
-        };
-
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-        const provider = new GoogleAuthProvider();
-
-        // Habilitar Persistencia e IndexedDB Offline de Firestore de forma segura
-        try {
-            enableMultiTabIndexedDbPersistence(db).catch((err) => {
-                if (err.code == 'failed-precondition') {
-                    console.warn("La persistencia offline falló: Múltiples pestañas abiertas.");
-                } else if (err.code == 'unimplemented') {
-                    console.warn("El navegador no soporta persistencia offline.");
-                }
-            });
-        } catch (e) {
-            console.warn("Firestore offline persistence initialization error: ", e);
-        }
-
-        window.userToken = null;
         let editTransactionId = null;
-        let unsubscribeRealtime = null;
-        let unsubscribeDeudasRealtime = null;
-        let unsubscribeRecordatoriosRealtime = null;
-        const transaccionesConocidas = new Set();
-        const deudasConocidas = new Set();
-        const recordatoriosConocidos = new Set();
-        let isFirstSyncRun = true;
-        let isFirstDeudasSyncRun = true;
-        let isFirstRecordatoriosSyncRun = true;
-        const pageLoadTime = Date.now();
-        
         let todasLasTransacciones = [];
         let barChart = null;
         let lineChart = null;
+        let wsClient = null;
 
         // Lógica de Pestañas/Navegación del Sidebar
         document.addEventListener("DOMContentLoaded", () => {
@@ -1491,214 +1428,73 @@
             }
         }
 
-        // Iniciar sincronización nativa dúplex por WebSockets de Firestore
-        function iniciarRealtimeSincronizacion(uid) {
-            if (unsubscribeRealtime) {
-                unsubscribeRealtime();
-                unsubscribeRealtime = null;
-            }
-            
-            isFirstSyncRun = true;
-            transaccionesConocidas.clear();
-            todasLasTransacciones = [];
-            
-            const q = query(
-                collection(db, "usuarios", uid, "transacciones"),
-                orderBy("fecha", "desc")
-            );
-
-            const container = document.getElementById("transactions-container");
-            container.innerHTML = `
-                <div class="skeleton-item"></div>
-                <div class="skeleton-item" style="margin-top: 0.5rem;"></div>
-                <div class="skeleton-item" style="margin-top: 0.5rem;"></div>
-            `;
-
-            inicializarGraficos();
-
-            unsubscribeRealtime = onSnapshot(q, (snapshot) => {
-                let transaccionesTemp = [];
-                let nuevasTransacciones = [];
-
-                snapshot.forEach((doc) => {
-                    const data = doc.data();
-                    const t = {
-                        id: doc.id,
-                        monto: parseFloat(data.monto || 0),
-                        tipo: data.tipo || "egreso",
-                        categoria: data.categoria || "Otros",
-                        descripcion: data.descripcion || "",
-                        fecha: data.fecha || ""
-                    };
-                    transaccionesTemp.push(t);
-
-                    if (!transaccionesConocidas.has(t.id)) {
-                        nuevasTransacciones.push(t);
-                        transaccionesConocidas.add(t.id);
-                    }
-                });
-
-                todasLasTransacciones = transaccionesTemp;
-
-                // Generar dinámicamente opciones del month-filter
+        // Carga y sincronización local en tiempo real vía REST + WebSocket
+        async function cargarTransacciones() {
+            try {
+                const res = await fetch("/transacciones?limit=500");
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                todasLasTransacciones = data.map(item => ({
+                    ...item,
+                    monto: parseFloat(item.monto || 0)
+                }));
                 actualizarMonthFilterOptions(todasLasTransacciones);
-
-                // Procesar y renderizar de inmediato la pantalla
                 procesarYMostrarDatos();
-
-                // Mostrar notificaciones flotantes de Telegram (Evitar spam inicial)
-                if (isFirstSyncRun) {
-                    isFirstSyncRun = false;
-                    return;
-                }
-
-                if (nuevasTransacciones.length > 0) {
-                    nuevasTransacciones.forEach((t) => {
-                        const regTime = t.fecha_registro ? new Date(t.fecha_registro).getTime() : 0;
-                        if (regTime > pageLoadTime) {
-                            const sign = t.tipo === "ingreso" ? "+" : "-";
-                            const amountStr = t.monto.toFixed(2);
-                            const desc = t.descripcion ? ` (${t.descripcion})` : "";
-                            showToast(`🤖 ¡Telegram detectado! Movimiento de ${t.categoria}: ${sign} S/. ${amountStr}${desc}`, "success");
-                        }
-                    });
-                }
-            }, (error) => {
-                console.error("Error en listener onSnapshot de Firestore:", error);
-                container.innerHTML = `
-                    <div class="empty-state">
-                        <i class="fa-solid fa-triangle-exclamation" style="color:var(--danger); font-size:2.2rem; margin-bottom:1rem; text-shadow:0 0 15px var(--danger-glow);"></i>
-                        <p style="font-weight:600; color:var(--text-main); font-size:1.05rem;">Error de conexión en tiempo real</p>
-                        <p style="font-size:0.8rem; color:var(--text-muted); margin-top:0.5rem; max-width:320px; margin-inline:auto; line-height:1.4;">
-                            Detalle técnico: <strong>${error.message}</strong> (${error.code})
-                        </p>
-                        <div style="margin-top:1.5rem; padding:0.8rem; background:rgba(255,255,255,0.02); border:1px solid var(--card-border); border-radius:12px; font-size:0.75rem; color:var(--text-muted); text-align:left;">
-                            <strong style="color:var(--text-main); display:block; margin-bottom:0.25rem;">¿Cómo solucionarlo?</strong>
-                            • Si es <strong>permission-denied</strong>: Revisa y actualiza las Reglas de Seguridad en tu consola de Firebase.<br>
-                            • Si es <strong>failed-precondition</strong>: Se requiere habilitar un índice en la consola o limpiar la caché.
-                        </div>
-                    </div>
-                `;
-            });
+            } catch (error) {
+                console.error("Error cargando transacciones locales:", error);
+            }
         }
 
-        // Vincular el evento del Month-Filter para refrescar todo
+        function actualizarEstadoWebSocket(conectado) {
+            const badge = document.getElementById("ws-status-badge");
+            if (!badge) return;
+            if (conectado) {
+                badge.innerHTML = `<i class="fa-solid fa-circle" style="font-size: 0.55rem; color: var(--success);"></i> Tiempo real activo`;
+            } else {
+                badge.innerHTML = `<i class="fa-solid fa-circle" style="font-size: 0.55rem; color: var(--warning);"></i> Reconectando...`;
+            }
+        }
+
+        function conectarWebSocket() {
+            const proto = location.protocol === "https:" ? "wss:" : "ws:";
+            wsClient = new WebSocket(`${proto}//${location.host}/ws`);
+            wsClient.onopen = () => actualizarEstadoWebSocket(true);
+            wsClient.onclose = () => {
+                actualizarEstadoWebSocket(false);
+                setTimeout(conectarWebSocket, 3000);
+            };
+            wsClient.onerror = () => actualizarEstadoWebSocket(false);
+            wsClient.onmessage = async (event) => {
+                try {
+                    const msg = JSON.parse(event.data);
+                    if (msg.event === "transactions_updated") {
+                        await cargarTransacciones();
+                        if (msg.data && msg.data.monto) {
+                            const sign = msg.data.tipo === "ingreso" ? "+" : "-";
+                            showToast(`Movimiento sincronizado (${msg.data.categoria}): ${sign} S/. ${parseFloat(msg.data.monto).toFixed(2)}`, "success");
+                        }
+                    } else if (msg.event === "debts_updated") {
+                        await cargarDeudas();
+                    } else if (msg.event === "reminders_updated") {
+                        await cargarRecordatorios();
+                    }
+                } catch (err) {
+                    console.warn("Mensaje WebSocket ignorado:", err);
+                }
+            };
+        }
+
         document.getElementById("month-filter").addEventListener("change", procesarYMostrarDatos);
 
-        // Escuchar cambios de estado de sesión
-        onAuthStateChanged(auth, async (user) => {
-            const loadingOverlay = document.getElementById("loading-overlay");
-            const loginScreen = document.getElementById("login-screen");
-            const appScreen = document.getElementById("app-screen");
+        // Arranque inmediato en modo personal local
+        window.addEventListener("DOMContentLoaded", async () => {
+            const today = new Date().toISOString().split('T')[0];
+            const fechaInput = document.getElementById('fecha');
+            if (fechaInput) fechaInput.value = today;
 
-            if (user) {
-                try {
-                    window.userToken = await user.getIdToken();
-                    
-                    document.getElementById("user-name").innerText = user.displayName;
-                    document.getElementById("user-photo").src = user.photoURL || "https://www.gravatar.com/avatar/?d=mp";
-                    
-                    const today = new Date().toISOString().split('T')[0];
-                    document.getElementById('fecha').value = today;
-
-                    loginScreen.style.display = "none";
-                    loginScreen.classList.add("hidden");
-                    appScreen.style.display = "block";
-                    setTimeout(() => appScreen.classList.add("visible"), 50);
-                    if (loadingOverlay) loadingOverlay.style.display = "none";
-
-                            iniciarRealtimeSincronizacion(user.uid);
-                    iniciarDeudasRealtime(user.uid);
-                    iniciarRecordatoriosRealtime(user.uid);
-                } catch (err) {
-                    showToast("Error al inicializar sesión. Intenta de nuevo.", "error");
-                    signOut(auth);
-                }
-            } else {
-                window.userToken = null;
-                
-                if (unsubscribeRealtime) {
-                    unsubscribeRealtime();
-                    unsubscribeRealtime = null;
-                }
-                if (unsubscribeDeudasRealtime) {
-                    unsubscribeDeudasRealtime();
-                    unsubscribeDeudasRealtime = null;
-                }
-                if (unsubscribeRecordatoriosRealtime) {
-                    unsubscribeRecordatoriosRealtime();
-                    unsubscribeRecordatoriosRealtime = null;
-                }
-                transaccionesConocidas.clear();
-                deudasConocidas.clear();
-                recordatoriosConocidos.clear();
-                todasLasTransacciones = [];
-                isFirstSyncRun = true;
-                isFirstDeudasSyncRun = true;
-                isFirstRecordatoriosSyncRun = true;
-                
-                const toastContainer = document.getElementById("toast-container");
-                if (toastContainer) {
-                    toastContainer.innerHTML = "";
-                }
-                
-                document.getElementById("debts-container").innerHTML = '<div class="skeleton-item"></div>';
-                document.getElementById("reminders-container").innerHTML = '<div class="skeleton-item"></div>';
-                
-                const loginBtn = document.getElementById("btn-login");
-                loginBtn.disabled = false;
-                loginBtn.innerHTML = `<i class="fa-brands fa-google"></i> Iniciar Sesión con Google`;
- 
-                appScreen.classList.remove("visible");
-                setTimeout(() => {
-                    appScreen.style.display = "none";
-                    loginScreen.style.display = "flex";
-                    loginScreen.classList.remove("hidden");
-                    loadingOverlay.style.display = "none";
-                }, 200);
-            }
-        });
-
-        // Botón de Login
-        const loginBtn = document.getElementById("btn-login");
-        loginBtn.addEventListener("click", () => {
-            loginBtn.disabled = true;
-            loginBtn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Conectando...`;
-            
-            signInWithPopup(auth, provider)
-                .then(() => {
-                    showToast("Sesión iniciada con éxito", "success");
-                })
-                .catch(error => {
-                    loginBtn.disabled = false;
-                    loginBtn.innerHTML = `<i class="fa-brands fa-google"></i> Iniciar Sesión con Google`;
-                    
-                    const loadingOverlay = document.getElementById("loading-overlay");
-                    if (loadingOverlay) loadingOverlay.style.display = "none";
-                    
-                    if (error.code === "auth/unauthorized-domain") {
-                        showToast("Error: Dominio no autorizado en Firebase.", "error");
-                        alert("Por favor, agrega el dominio de tu servidor a la lista de Dominios Autorizados de Firebase.");
-                    } else if (error.code === "auth/popup-closed-by-user") {
-                        showToast("Inicio de sesión cancelado.", "error");
-                    } else {
-                        showToast("Error al iniciar sesión con Google.", "error");
-                        console.error("Error completo de login:", error);
-                    }
-                });
-        });
-
-        // Botón de Logout
-        document.getElementById("btn-logout").addEventListener("click", () => {
-            const loadingOverlay = document.getElementById("loading-overlay");
-            loadingOverlay.style.display = "flex";
-            loadingOverlay.style.opacity = 1;
-            signOut(auth)
-                .then(() => showToast("Sesión cerrada", "success"))
-                .catch(err => {
-                    console.error("Error al cerrar sesión:", err);
-                    if (loadingOverlay) loadingOverlay.style.display = "none";
-                });
+            inicializarGraficos();
+            await Promise.all([cargarTransacciones(), cargarDeudas(), cargarRecordatorios()]);
+            conectarWebSocket();
         });
 
         // Cancelar edición de transacción
@@ -1748,7 +1544,6 @@
         // Registrar o Editar Transacción
         async function registrarTransaccion(e) {
             e.preventDefault();
-            if (!window.userToken) return;
 
             const submitBtn = document.getElementById("btn-submit");
             submitBtn.disabled = true;
@@ -1773,10 +1568,7 @@
                 
                 const response = await fetch(url, {
                     method: method,
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": "Bearer " + window.userToken
-                    },
+                    headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ monto, moneda, tipo, categoria, descripcion, fecha })
                 });
 
@@ -1799,6 +1591,7 @@
                         if (previewEl) previewEl.style.display = "none";
                         showToast("Transacción registrada con éxito", "success");
                     }
+                    await cargarTransacciones();
                 } else {
                     const errText = await response.text();
                     showToast(isEditing ? "Error al actualizar: " + errText : "Error al guardar.", "error");
@@ -1816,54 +1609,17 @@
 
         document.getElementById("finance-form").addEventListener("submit", registrarTransaccion);
 
-        // Generar código de Telegram
-        const tgCodeBtn = document.getElementById("btn-telegram-code");
-        if (tgCodeBtn) {
-            tgCodeBtn.addEventListener("click", async () => {
-                if (!window.userToken) return;
-                tgCodeBtn.disabled = true;
-                tgCodeBtn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Generando...`;
-                
-                try {
-                    const response = await fetch("/vincular/telegram/codigo", {
-                        headers: { "Authorization": "Bearer " + window.userToken }
-                    });
-                    const data = await response.json();
-                    
-                    tgCodeBtn.disabled = false;
-                    tgCodeBtn.innerHTML = `<i class="fa-solid fa-key"></i> Generar Código`;
-                    
-                    if (response.ok) {
-                        document.getElementById("telegram-code-text").innerText = data.codigo;
-                        
-                        const deeplinkUrl = `https://t.me/finanzaslima_bot?start=${data.codigo}`;
-                        document.getElementById("btn-telegram-deeplink").href = deeplinkUrl;
-                        
-                        document.getElementById("telegram-code-display").style.display = "block";
-                        showToast("Código generado con éxito", "success");
-                    } else {
-                        showToast("Error al generar el código.", "error");
-                    }
-                } catch (err) {
-                    tgCodeBtn.disabled = false;
-                    tgCodeBtn.innerHTML = `<i class="fa-solid fa-key"></i> Generar Código`;
-                    showToast("Fallo de conexión.", "error");
-                }
-            });
-        }
-
         window.eliminarTransaccion = async function(id) {
-            if (!window.userToken) return;
             if (!confirm("¿Estás seguro de que quieres eliminar esta transacción?")) return;
 
             try {
                 const response = await fetch(`/transacciones/${id}`, {
-                    method: "DELETE",
-                    headers: { "Authorization": "Bearer " + window.userToken }
+                    method: "DELETE"
                 });
 
                 if (response.ok) {
                     showToast("Transacción eliminada", "success");
+                    await cargarTransacciones();
                 } else {
                     showToast("No se pudo eliminar la transacción.", "error");
                 }
@@ -1960,8 +1716,6 @@
         }
 
         async function procesarArchivoRecibo(file) {
-            if (!window.userToken) return;
-            
             // Mostrar spinner de carga
             dropZoneContent.style.display = "none";
             dropZoneLoading.style.display = "block";
@@ -1972,15 +1726,17 @@
             try {
                 const response = await fetch("/transacciones/escanear-recibo", {
                     method: "POST",
-                    headers: {
-                        "Authorization": "Bearer " + window.userToken
-                    },
                     body: formData
                 });
                 
                 if (response.ok) {
                     const data = await response.json();
-                    showToast(`✨ Boleta de ${data.categoria} registrada con éxito! Monto: S/. ${data.monto.toFixed(2)}`, "success");
+                    const tipoLabel = data.tipo === "ingreso" ? "Ingreso" : "Egreso";
+                    showToast(`✨ ${tipoLabel} de ${data.categoria} registrado: S/. ${data.monto.toFixed(2)}`, "success");
+                    if (data.duplicate_warning) {
+                        showToast(`⚠️ ${data.duplicate_warning}`, "error");
+                    }
+                    await cargarTransacciones();
                 } else {
                     const errData = await response.json();
                     showToast(`❌ Error al analizar boleta: ${errData.detail || "Error en el servidor"}`, "error");
@@ -2020,7 +1776,6 @@
         if (ragSearchForm) {
             ragSearchForm.addEventListener("submit", async (e) => {
                 e.preventDefault();
-                if (!window.userToken) return;
                 
                 const btnSubmit = document.getElementById("btn-search-submit");
                 btnSubmit.disabled = true;
@@ -2043,9 +1798,7 @@
                 if (tipo) params.append("tipo", tipo);
                 
                 try {
-                    const response = await fetch(`/transacciones/buscar?${params.toString()}`, {
-                        headers: { "Authorization": "Bearer " + window.userToken }
-                    });
+                    const response = await fetch(`/transacciones/buscar?${params.toString()}`);
                     
                     btnSubmit.disabled = false;
                     btnSubmit.innerHTML = `<i class="fa-solid fa-filter"></i> Filtrar`;
@@ -2124,41 +1877,14 @@
             }
         }
 
-        // Lógica de Deudas y Recordatorios
-        function iniciarDeudasRealtime(uid) {
-            if (unsubscribeDeudasRealtime) {
-                unsubscribeDeudasRealtime();
-            }
-            const q = query(
-                collection(db, "usuarios", uid, "deudas")
-            );
+        // Lógica de Deudas y Recordatorios (SQLite REST + WebSocket)
+        async function cargarDeudas() {
             const container = document.getElementById("debts-container");
-            container.innerHTML = '<div class="skeleton-item"></div>';
+            try {
+                const res = await fetch("/deudas");
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const deudasActivas = await res.json();
 
-            unsubscribeDeudasRealtime = onSnapshot(q, (snapshot) => {
-                let deudasActivas = [];
-                let nuevasDeudas = [];
-                
-                snapshot.forEach((doc) => {
-                    const data = doc.data();
-                    if (data.activo === true) {
-                        const d = {
-                            id: doc.id,
-                            persona: data.persona || "",
-                            monto: parseFloat(data.monto || 0),
-                            tipo: data.tipo || "debo",
-                            descripcion: data.descripcion || "",
-                            fecha_registro: data.fecha_registro || ""
-                        };
-                        deudasActivas.push(d);
-                        
-                        if (!deudasConocidas.has(d.id)) {
-                            nuevasDeudas.push(d);
-                            deudasConocidas.add(d.id);
-                        }
-                    }
-                });
-                
                 if (deudasActivas.length === 0) {
                     container.innerHTML = `
                         <div class="empty-state" style="padding: 1.5rem 1rem;">
@@ -2173,7 +1899,7 @@
                         const styleClass = isDebo ? "egreso-style" : "ingreso-style";
                         const icon = isDebo ? "fa-circle-arrow-down" : "fa-circle-arrow-up";
                         const label = isDebo ? "Le debes a" : "Te debe";
-                        
+
                         container.innerHTML += `
                             <div class="item-transaction ${styleClass}" style="padding: 0.7rem 0.9rem;">
                                 <div class="item-details">
@@ -2184,7 +1910,7 @@
                                     </div>
                                 </div>
                                 <div class="item-right">
-                                    <div class="item-value" style="font-size: 0.9rem; font-weight:700;">S/. ${d.monto.toFixed(2)}</div>
+                                    <div class="item-value" style="font-size: 0.9rem; font-weight:700;">S/. ${parseFloat(d.monto).toFixed(2)}</div>
                                     <button class="btn-delete" onclick="pagarDeuda('${d.id}')" title="Marcar como pagado/saldado">
                                         <i class="fa-solid fa-check"></i>
                                     </button>
@@ -2193,27 +1919,13 @@
                         `;
                     });
                 }
-
-                if (isFirstDeudasSyncRun) {
-                    isFirstDeudasSyncRun = false;
-                    return;
-                }
-
-                if (nuevasDeudas.length > 0) {
-                    nuevasDeudas.forEach(d => {
-                        const regTime = d.fecha_registro ? new Date(d.fecha_registro).getTime() : 0;
-                        if (regTime > pageLoadTime) {
-                            const label = d.tipo === "debo" ? "Nueva deuda con" : "Nueva cuenta por cobrar de";
-                            showToast(`🤖 ¡Telegram detectado! ${label} ${d.persona}: S/. ${d.monto.toFixed(2)}`, "success");
-                        }
-                    });
-                }
-            });
+            } catch (err) {
+                console.error("Error cargando deudas:", err);
+            }
         }
 
         async function registrarDeuda(e) {
             e.preventDefault();
-            if (!window.userToken) return;
             const submitBtn = document.getElementById("btn-debt-submit");
             submitBtn.disabled = true;
             submitBtn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Guardando...`;
@@ -2226,10 +1938,7 @@
             try {
                 const response = await fetch("/deudas", {
                     method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": "Bearer " + window.userToken
-                    },
+                    headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ persona, monto, tipo, descripcion })
                 });
                 submitBtn.disabled = false;
@@ -2239,6 +1948,7 @@
                     document.getElementById("debt-monto").value = "";
                     document.getElementById("debt-desc").value = "";
                     showToast("Deuda registrada con éxito", "success");
+                    await cargarDeudas();
                 } else {
                     showToast("Error al guardar deuda.", "error");
                 }
@@ -2250,15 +1960,12 @@
         }
 
         window.pagarDeuda = async function(id) {
-            if (!window.userToken) return;
             if (!confirm("¿Deseas marcar esta deuda como saldada/pagada?")) return;
             try {
-                const response = await fetch(`/deudas/${id}`, {
-                    method: "DELETE",
-                    headers: { "Authorization": "Bearer " + window.userToken }
-                });
+                const response = await fetch(`/deudas/${id}`, { method: "DELETE" });
                 if (response.ok) {
                     showToast("Cuenta saldada", "success");
+                    await cargarDeudas();
                 } else {
                     showToast("Error al liquidar deuda.", "error");
                 }
@@ -2267,38 +1974,12 @@
             }
         };
 
-        function iniciarRecordatoriosRealtime(uid) {
-            if (unsubscribeRecordatoriosRealtime) {
-                unsubscribeRecordatoriosRealtime();
-            }
-            const q = query(
-                collection(db, "usuarios", uid, "recordatorios")
-            );
+        async function cargarRecordatorios() {
             const container = document.getElementById("reminders-container");
-            container.innerHTML = '<div class="skeleton-item"></div>';
-
-            unsubscribeRecordatoriosRealtime = onSnapshot(q, (snapshot) => {
-                let recordatoriosActivos = [];
-                let nuevosRecordatorios = [];
-
-                snapshot.forEach((doc) => {
-                    const data = doc.data();
-                    if (data.activo === true) {
-                        const r = {
-                            id: doc.id,
-                            titulo: data.titulo || "",
-                            fecha: data.fecha || "",
-                            descripcion: data.descripcion || "",
-                            fecha_registro: data.fecha_registro || ""
-                        };
-                        recordatoriosActivos.push(r);
-                        
-                        if (!recordatoriosConocidos.has(r.id)) {
-                            nuevosRecordatorios.push(r);
-                            recordatoriosConocidos.add(r.id);
-                        }
-                    }
-                });
+            try {
+                const res = await fetch("/recordatorios");
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const recordatoriosActivos = await res.json();
 
                 if (recordatoriosActivos.length === 0) {
                     container.innerHTML = `
@@ -2329,26 +2010,13 @@
                         `;
                     });
                 }
-
-                if (isFirstRecordatoriosSyncRun) {
-                    isFirstRecordatoriosSyncRun = false;
-                    return;
-                }
-
-                if (nuevosRecordatorios.length > 0) {
-                    nuevosRecordatorios.forEach(r => {
-                        const regTime = r.fecha_registro ? new Date(r.fecha_registro).getTime() : 0;
-                        if (regTime > pageLoadTime) {
-                            showToast(`🤖 ¡Telegram detectado! Nuevo recordatorio: ${r.titulo} para el ${r.fecha}`, "success");
-                        }
-                    });
-                }
-            });
+            } catch (err) {
+                console.error("Error cargando recordatorios:", err);
+            }
         }
 
         async function registrarRecordatorio(e) {
             e.preventDefault();
-            if (!window.userToken) return;
             const submitBtn = document.getElementById("btn-reminder-submit");
             submitBtn.disabled = true;
             submitBtn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Guardando...`;
@@ -2360,10 +2028,7 @@
             try {
                 const response = await fetch("/recordatorios", {
                     method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": "Bearer " + window.userToken
-                    },
+                    headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ titulo, fecha, descripcion })
                 });
                 submitBtn.disabled = false;
@@ -2373,6 +2038,7 @@
                     document.getElementById("reminder-fecha").value = "";
                     document.getElementById("reminder-desc").value = "";
                     showToast("Recordatorio guardado", "success");
+                    await cargarRecordatorios();
                 } else {
                     showToast("Error al guardar recordatorio.", "error");
                 }
@@ -2384,14 +2050,11 @@
         }
 
         window.completarRecordatorio = async function(id) {
-            if (!window.userToken) return;
             try {
-                const response = await fetch(`/recordatorios/${id}`, {
-                    method: "DELETE",
-                    headers: { "Authorization": "Bearer " + window.userToken }
-                });
+                const response = await fetch(`/recordatorios/${id}`, { method: "DELETE" });
                 if (response.ok) {
                     showToast("Recordatorio completado", "success");
+                    await cargarRecordatorios();
                 } else {
                     showToast("Error al liquidar recordatorio.", "error");
                 }

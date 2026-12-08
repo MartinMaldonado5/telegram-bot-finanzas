@@ -1,29 +1,26 @@
-# Entorno virtual y Python
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-.Python
-env/
-venv/
+# Entornos y secretos (NUNCA subir tokens reales)
 .env
+.env.*
+!.env.example
 
-# Firebase y local
-.firebase/
-.firebaserc
-
-# IDEs
-.vscode/
-.idea/
-
-# Carpetas de desarrollo/pruebas
-scratch/
-test_*.py
-simulate_telegram.py
-run_local.py
-task.md
-implementation_plan.md
-walkthrough*.md
-.adk/
-.adk
+# Python (v3-python)
+v3-python/.venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+v3-python/data/
 *.db
+*.sqlite
+*.sqlite3
+
+# Binarios Go (v1-go)
+*.exe
+v1-go/bin/
+
+# Build Rust (v2-rust)
+v2-rust/target/
+
+# Sistema / Editor
+.DS_Store
+Thumbs.db

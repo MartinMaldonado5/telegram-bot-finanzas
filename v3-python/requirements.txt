@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+aiosqlite
+pydantic
+httpx
+langchain
+langchain-openai
+openai
+pypdf
+openpyxl
+python-multipart
+pytest
+pytest-asyncio
