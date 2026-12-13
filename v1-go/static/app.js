@@ -1,4 +1,4 @@
-import { initPeruModules, mpBadgeClass, setMpChips } from './peru.js?v=8';
+import { initPeruModules, mpBadgeClass, setMpChips } from './peru.js?v=9';
 
 const CATEGORY_ICONS = {
   Comida: 'fa-utensils',
@@ -62,6 +62,7 @@ const state = {
 function initLenis() {
   if (state.lenis) return;
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  if (window.matchMedia?.('(pointer: coarse)').matches) return;
   if (typeof window.Lenis !== 'function') return;
 
   const instance = new window.Lenis({
@@ -1490,6 +1491,7 @@ function openQuickSheet() {
   const backdrop = $('quick-sheet-backdrop');
   $('quick-fecha').value = fechaHoyLima();
   pauseLenis();
+  document.body.style.overflow = 'hidden';
   backdrop.hidden = false;
   requestAnimationFrame(() => backdrop.classList.add('is-open'));
 }
@@ -1499,6 +1501,7 @@ function closeQuickSheet() {
   backdrop.classList.remove('is-open');
   setTimeout(() => {
     backdrop.hidden = true;
+    document.body.style.overflow = '';
     resumeLenis();
   }, 260);
 }
@@ -1511,6 +1514,7 @@ function openActionSheet(title, bodyNode) {
   clearNode(body);
   if (bodyNode) body.appendChild(bodyNode);
   pauseLenis();
+  document.body.style.overflow = 'hidden';
   backdrop.hidden = false;
   requestAnimationFrame(() => backdrop.classList.add('is-open'));
 }
@@ -1521,6 +1525,7 @@ function closeActionSheet() {
   backdrop.classList.remove('is-open');
   setTimeout(() => {
     backdrop.hidden = true;
+    document.body.style.overflow = '';
     resumeLenis();
   }, 260);
 }

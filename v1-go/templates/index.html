@@ -18,7 +18,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
-    <link rel="stylesheet" href="/static/styles.css?v=8">
+    <link rel="stylesheet" href="/static/styles.css?v=9">
 
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
 </head>
@@ -278,7 +278,7 @@
                 <!-- SECCIÓN 2: MOVIMIENTOS Y PRESUPUESTOS -->
                 <section id="sec-transactions" class="app-section">
                     <div class="section-toolbar">
-                        <div class="segmented-control" id="tx-subtab-seg" role="group" aria-label="Subsección movimientos">
+                        <div class="segmented-control segmented-scroll" id="tx-subtab-seg" role="group" aria-label="Subsección movimientos">
                             <button type="button" class="seg-btn active" data-mode="ledger"><i class="fa-solid fa-list"></i> Movimientos</button>
                             <button type="button" class="seg-btn" data-mode="budgets"><i class="fa-solid fa-gauge-high"></i> Presupuestos (Topes)</button>
                         </div>
@@ -538,7 +538,7 @@
                 <!-- SECCIÓN 3: DEUDAS, CHANCHITA Y RECORDATORIOS -->
                 <section id="sec-debts" class="app-section">
                     <div class="section-toolbar">
-                        <div class="segmented-control" id="debts-subtab-seg" role="group" aria-label="Subsección deudas">
+                        <div class="segmented-control segmented-scroll" id="debts-subtab-seg" role="group" aria-label="Subsección deudas">
                             <button type="button" class="seg-btn active" data-mode="debts"><i class="fa-solid fa-handshake"></i> Deudas</button>
                             <button type="button" class="seg-btn" data-mode="chanchita"><i class="fa-solid fa-users"></i> Chanchita</button>
                             <button type="button" class="seg-btn" data-mode="reminders"><i class="fa-solid fa-bell"></i> Recordatorios</button>
@@ -1333,7 +1333,7 @@
         </div>
     </div>
 
-    <script src="/static/vendor/lenis.min.js?v=8" defer></script>
-    <script type="module" src="/static/app.js?v=8"></script>
+    <script src="/static/vendor/lenis.min.js?v=9" defer></script>
+    <script type="module" src="/static/app.js?v=9"></script>
 </body>
 </html>
