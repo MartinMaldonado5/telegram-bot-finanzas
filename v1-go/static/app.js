@@ -1,4 +1,4 @@
-import { initPeruModules, mpBadgeClass, setMpChips } from './peru.js?v=7';
+import { initPeruModules, mpBadgeClass, setMpChips } from './peru.js?v=8';
 
 const CATEGORY_ICONS = {
   Comida: 'fa-utensils',
@@ -561,7 +561,10 @@ function initWebSocket() {
   ws.onmessage = (event) => {
     try {
       const msg = JSON.parse(event.data);
-      if (msg.event === 'account_updated') {
+      if (msg.event === 'account_deleted') {
+        handleSessionExpired();
+        showToast('Tu cuenta y datos fueron eliminados definitivamente.', 'info');
+      } else if (msg.event === 'account_updated') {
         refreshAuthProfile();
         showToast(msg.data?.telegram_linked ? '¡@MistikitoBot vinculado con éxito!' : 'Telegram desvinculado.', 'info');
       } else if (
@@ -1746,6 +1749,98 @@ function setupEventHandlers() {
       $('tg-code-box').hidden = true;
       showToast('Telegram desvinculado.', 'info');
     }
+  });
+
+  // Zona de peligro: Reiniciar datos / Eliminar cuenta
+  $('btn-reset-user-data')?.addEventListener('click', () => {
+    const form = el('form', {}, [
+      el('p', { className: 'helper-note', style: 'margin-top:0; margin-bottom:0.85rem;', textContent: 'Se borrarán todos tus movimientos, papelera, deudas, chanchitas, topes, metas, tarjetas, suscripciones e historial IA. Tu cuenta y vinculación de Telegram se conservan.' }),
+      el('div', { className: 'form-group' }, [
+        el('label', { for: 'danger-reset-pass', textContent: 'Confirma tu contraseña actual' }),
+        el('input', { type: 'password', className: 'form-control', id: 'danger-reset-pass', placeholder: '••••••••', autocomplete: 'current-password', required: 'true' }),
+      ]),
+      el('div', { className: 'form-group' }, [
+        el('label', { for: 'danger-reset-word', textContent: 'Escribe REINICIAR para confirmar' }),
+        el('input', { type: 'text', className: 'form-control', id: 'danger-reset-word', placeholder: 'REINICIAR', autocomplete: 'off', required: 'true' }),
+      ]),
+      el('label', { className: 'checkbox-row', for: 'danger-reset-tg' }, [
+        el('input', { type: 'checkbox', id: 'danger-reset-tg', checked: 'true' }),
+        el('span', { textContent: 'Limpiar también los mensajes recientes de @MistikitoBot (< 48 h)' }),
+      ]),
+      el('button', { type: 'submit', className: 'btn btn-danger', id: 'btn-confirm-reset-data' }, [
+        el('i', { className: 'fa-solid fa-broom' }),
+        'Reiniciar mis datos ahora',
+      ]),
+    ]);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const btn = $('btn-confirm-reset-data');
+      btn.disabled = true;
+      try {
+        const resp = await apiFetch('/auth/reset-data', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            password: $('danger-reset-pass').value,
+            confirm_text: $('danger-reset-word').value.trim(),
+            clear_bot_messages: $('danger-reset-tg').checked,
+          }),
+        });
+        if (!resp.ok) {
+          showToast(await parseErrorDetail(resp, 'No se pudieron reiniciar los datos.'), 'error');
+          return;
+        }
+        closeActionSheet();
+        showToast('Todos tus datos fueron reiniciados correctamente.', 'success');
+        await cargarDatos();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    openActionSheet('Reiniciar mis datos', form);
+  });
+
+  $('btn-delete-user-account')?.addEventListener('click', () => {
+    const form = el('form', {}, [
+      el('p', { className: 'helper-note', style: 'margin-top:0; margin-bottom:0.85rem; color:#fda4af;', textContent: 'Esta acción es permanente: eliminará tu cuenta, el 100% de tus datos del servidor y los mensajes recientes de @MistikitoBot (< 48 h).' }),
+      el('div', { className: 'form-group' }, [
+        el('label', { for: 'danger-del-pass', textContent: 'Confirma tu contraseña actual' }),
+        el('input', { type: 'password', className: 'form-control', id: 'danger-del-pass', placeholder: '••••••••', autocomplete: 'current-password', required: 'true' }),
+      ]),
+      el('div', { className: 'form-group' }, [
+        el('label', { for: 'danger-del-word', textContent: 'Escribe ELIMINAR para confirmar' }),
+        el('input', { type: 'text', className: 'form-control', id: 'danger-del-word', placeholder: 'ELIMINAR', autocomplete: 'off', required: 'true' }),
+      ]),
+      el('button', { type: 'submit', className: 'btn btn-danger', id: 'btn-confirm-delete-acct' }, [
+        el('i', { className: 'fa-solid fa-user-xmark' }),
+        'Eliminar cuenta definitivamente',
+      ]),
+    ]);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const btn = $('btn-confirm-delete-acct');
+      btn.disabled = true;
+      try {
+        const resp = await apiFetch('/auth/account', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            password: $('danger-del-pass').value,
+            confirm_text: $('danger-del-word').value.trim(),
+          }),
+        });
+        if (!resp.ok) {
+          showToast(await parseErrorDetail(resp, 'No se pudo eliminar la cuenta.'), 'error');
+          return;
+        }
+        closeActionSheet();
+        handleSessionExpired();
+        showToast('Tu cuenta y todos tus datos fueron eliminados.', 'info');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    openActionSheet('Eliminar cuenta definitivamente', form);
   });
 
   // Main Transaction Form

@@ -18,7 +18,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
-    <link rel="stylesheet" href="/static/styles.css?v=7">
+    <link rel="stylesheet" href="/static/styles.css?v=8">
 
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
 </head>
@@ -1152,11 +1152,41 @@
                             <div id="tg-linked-pane" hidden>
                                 <div class="info-list" style="margin-bottom:0.9rem;">
                                     <div id="tg-linked-desc"><strong>Conectado:</strong> todo lo que envíes a <strong>@MistikitoBot</strong> se guarda en tu cuenta privada.</div>
-                                    <div><strong>Comandos instantáneos (0 cuota IA):</strong> <code>/menu</code>, <code>/balance</code>, <code>/quincena</code>, <code>/hormiga</code>, <code>/deudas</code>, <code>/presupuestos</code>, <code>/metas</code>, <code>/tarjetas</code>, <code>/grati 2000</code></div>
+                                    <div><strong>Comandos instantáneos (0 cuota IA):</strong> <code>/menu</code>, <code>/balance</code>, <code>/quincena</code>, <code>/hormiga</code>, <code>/deudas</code>, <code>/presupuestos</code>, <code>/metas</code>, <code>/tarjetas</code>, <code>/grati 2000</code>, <code>/borrardatos</code>, <code>/eliminarcuenta</code></div>
                                     <div><strong>Ejemplos naturales:</strong> <em>"Yapeé 14 de menú"</em> · <em>"Pagué 180 de pollería con Carlos y Ana"</em> · <em>"Carlos me yapeó 40"</em></div>
                                 </div>
                                 <button type="button" id="btn-tg-unlink" class="btn btn-secondary btn-sm">
                                     <i class="fa-solid fa-link-slash"></i> Desvincular Telegram
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="section-card danger-zone-card" style="margin-top: 1rem;">
+                        <div class="section-card-head">
+                            <h2><i class="fa-solid fa-triangle-exclamation" style="color:var(--ios-red);"></i> Privacidad y Zona de peligro</h2>
+                            <span class="pill-badge overdue">Acciones irreversibles</span>
+                        </div>
+                        <p class="helper-note" style="margin-top:0; margin-bottom:0.9rem;">
+                            Tienes control total sobre tu información. Al eliminar datos o tu cuenta, borramos el 100% de tus registros en el servidor y los mensajes recientes de @MistikitoBot (&lt; 48 h). Para limpiar mensajes más antiguos en Telegram usa <strong>⋮ → Vaciar historial</strong>.
+                        </p>
+                        <div class="danger-zone-grid">
+                            <div class="danger-action-box">
+                                <div class="row-title">Reiniciar mis datos</div>
+                                <div class="row-meta" style="margin-bottom:0.75rem;">
+                                    Borra movimientos, papelera, deudas, chanchitas, topes, metas, tarjetas, suscripciones e historial IA. Mantiene tu cuenta y vinculación de Telegram.
+                                </div>
+                                <button type="button" id="btn-reset-user-data" class="btn btn-secondary btn-sm" style="color:#fcd34d; border-color:rgba(255,159,10,0.35);">
+                                    <i class="fa-solid fa-broom"></i> Reiniciar todos mis datos
+                                </button>
+                            </div>
+                            <div class="danger-action-box danger-hard">
+                                <div class="row-title" style="color:#fda4af;">Eliminar mi cuenta definitivamente</div>
+                                <div class="row-meta" style="margin-bottom:0.75rem;">
+                                    Elimina tu cuenta, todos tus datos financieros, vinculación y mensajes recientes del bot (&lt; 48 h) de forma permanente.
+                                </div>
+                                <button type="button" id="btn-delete-user-account" class="btn btn-danger btn-sm">
+                                    <i class="fa-solid fa-user-xmark"></i> Eliminar cuenta y datos
                                 </button>
                             </div>
                         </div>
@@ -1303,7 +1333,7 @@
         </div>
     </div>
 
-    <script src="/static/vendor/lenis.min.js?v=7" defer></script>
-    <script type="module" src="/static/app.js?v=7"></script>
+    <script src="/static/vendor/lenis.min.js?v=8" defer></script>
+    <script type="module" src="/static/app.js?v=8"></script>
 </body>
 </html>

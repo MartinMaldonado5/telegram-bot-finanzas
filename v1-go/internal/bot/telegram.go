@@ -19,6 +19,29 @@ import (
 	"finanzas-bot/internal/services"
 )
 
+var (
+	botMsgTrackerMu sync.RWMutex
+	botMsgTrackerFn func(chatID, messageID int64)
+)
+
+func setBotMessageTracker(fn func(chatID, messageID int64)) {
+	botMsgTrackerMu.Lock()
+	botMsgTrackerFn = fn
+	botMsgTrackerMu.Unlock()
+}
+
+func trackSentBotMessage(chatID, messageID int64) {
+	if chatID == 0 || messageID <= 0 {
+		return
+	}
+	botMsgTrackerMu.RLock()
+	fn := botMsgTrackerFn
+	botMsgTrackerMu.RUnlock()
+	if fn != nil {
+		fn(chatID, messageID)
+	}
+}
+
 func SplitTelegramMessage(text string, maxLen int) []string {
 	runes := []rune(text)
 	if len(runes) <= maxLen {
@@ -79,6 +102,7 @@ func EnviarMensajeTelegramMsgID(s config.Settings, client *http.Client, chatID i
 			if resp.StatusCode == 200 {
 				if parsed.Result.MessageID > 0 {
 					lastMsgID = parsed.Result.MessageID
+					trackSentBotMessage(chatID, parsed.Result.MessageID)
 				}
 				continue
 			}
@@ -101,6 +125,7 @@ func EnviarMensajeTelegramMsgID(s config.Settings, client *http.Client, chatID i
 		}
 		if parsed2.Result.MessageID > 0 {
 			lastMsgID = parsed2.Result.MessageID
+			trackSentBotMessage(chatID, parsed2.Result.MessageID)
 		}
 	}
 	return lastMsgID, true
@@ -433,7 +458,7 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 	msg, _ := cb["message"].(map[string]any)
 	chatObj, _ := msg["chat"].(map[string]any)
 	chatFloat, okChat := chatObj["id"].(float64)
-	if !okChat || (!strings.HasPrefix(data, "cb:") && !strings.HasPrefix(data, "sub:") && !strings.HasPrefix(data, "menu:")) {
+	if !okChat || (!strings.HasPrefix(data, "cb:") && !strings.HasPrefix(data, "sub:") && !strings.HasPrefix(data, "menu:") && !strings.HasPrefix(data, "acct:")) {
 		responderCallback(s, client, cbID, "")
 		return
 	}
@@ -445,6 +470,74 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 	user, authOK := services.GetUserByTelegramChatID(db, chatID)
 	if !authOK {
 		responderCallback(s, client, cbID, "Vincula tu cuenta web primero con /vincular CODIGO")
+		return
+	}
+
+	if strings.HasPrefix(data, "acct:") {
+		parts := strings.Split(data, ":")
+		if len(parts) != 4 {
+			responderCallback(s, client, cbID, "")
+			return
+		}
+		kind, decision, tokenID := parts[1], parts[2], parts[3]
+		var actionType, status, createdAt string
+		err := db.QueryRow(
+			"SELECT action_type, status, created_at FROM pending_actions WHERE id = ? AND user_id = ? AND chat_id = ?",
+			tokenID, user.ID, chatID,
+		).Scan(&actionType, &status, &createdAt)
+		if err != nil || status != "pending" {
+			responderCallback(s, client, cbID, "Esta confirmación ya fue procesada o expiró.")
+			return
+		}
+		if decision == "cancel" {
+			_, _ = db.Exec("UPDATE pending_actions SET status = 'cancelled' WHERE id = ? AND user_id = ?", tokenID, user.ID)
+			responderCallback(s, client, cbID, "Acción cancelada.")
+			if messageID > 0 {
+				editarMensajeTelegram(s, client, chatID, messageID, "✅ *Operación cancelada.* Tus datos siguen intactos.", map[string]any{"inline_keyboard": []any{}})
+			}
+			return
+		}
+		// Validar ventana de 2 minutos para acciones destructivas
+		if tCreated, perr := time.Parse("2006-01-02T15:04:05.000000-05:00", createdAt); perr == nil && time.Since(tCreated) > 2*time.Minute {
+			_, _ = db.Exec("UPDATE pending_actions SET status = 'expired' WHERE id = ? AND user_id = ?", tokenID, user.ID)
+			responderCallback(s, client, cbID, "La confirmación expiró (2 min). Vuelve a escribir el comando.")
+			if messageID > 0 {
+				editarMensajeTelegram(s, client, chatID, messageID, "⏳ *Confirmación expirada.* Si aún deseas continuar, ejecuta el comando nuevamente.", map[string]any{"inline_keyboard": []any{}})
+			}
+			return
+		}
+		if kind == "reset" && actionType == "reset_data" && decision == "confirm" {
+			recentIDs := services.GetRecentTelegramBotMessages(db, user.ID, chatID)
+			if err := services.ResetUserData(db, user.ID); err != nil {
+				responderCallback(s, client, cbID, "Error reiniciando datos.")
+				return
+			}
+			ws.BroadcastToUser(user.ID, "transactions_updated", map[string]any{"reset": true})
+			responderCallback(s, client, cbID, "Datos reiniciados.")
+			deleted := services.BorrarMensajesTelegramRecientes(s, client, chatID, recentIDs)
+			services.EnviarAvisoDespedidaTelegram(s, client, chatID, fmt.Sprintf(
+				"🧹 *Datos reiniciados correctamente*\n• Se borraron todos tus movimientos, deudas, topes, metas, tarjetas e historial de IA.\n• Se limpiaron *%d* mensajes recientes del bot (< 48h).\n• Tu cuenta y vinculación siguen activas.", deleted,
+			))
+			return
+		}
+		if kind == "delete" && actionType == "delete_account" && decision == "confirm" {
+			_, recentIDs, err := services.DeleteUserAccount(db, user.ID)
+			if err != nil {
+				responderCallback(s, client, cbID, "Error eliminando la cuenta.")
+				return
+			}
+			if messageID > 0 {
+				recentIDs = append(recentIDs, messageID)
+			}
+			ws.BroadcastToUser(user.ID, "account_deleted", map[string]any{"deleted": true})
+			responderCallback(s, client, cbID, "Cuenta eliminada.")
+			deleted := services.BorrarMensajesTelegramRecientes(s, client, chatID, recentIDs)
+			services.EnviarAvisoDespedidaTelegram(s, client, chatID, fmt.Sprintf(
+				"🗑️ *Cuenta y datos eliminados definitivamente*\n• Se borró el 100%% de tu información en el servidor.\n• Se eliminaron *%d* mensajes recientes del bot (< 48h).\n\nℹ️ Por seguridad de Telegram, para borrar mensajes antiguos (> 48h) o tus propios mensajes toca *⋮ → Vaciar historial* (o *Eliminar chat*) aquí en Telegram.", deleted,
+			))
+			return
+		}
+		responderCallback(s, client, cbID, "")
 		return
 	}
 
@@ -813,6 +906,38 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			EnviarMensajeTelegram(s, client, chatID, "🇵🇪 *Menú rápido de @MistikitoBot*\nElige una consulta instantánea (no consume cuota IA):", construirMenuRapidoPeru())
 			return
 		}
+		if cmd == "/borrardatos" {
+			tokenID := services.NewShortID(12)
+			nowIso := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
+			_, _ = db.Exec(
+				"INSERT INTO pending_actions (id, user_id, chat_id, action_type, payload_json, status, created_at) VALUES (?, ?, ?, 'reset_data', '{}', 'pending', ?)",
+				tokenID, user.ID, chatID, nowIso,
+			)
+			kb := map[string]any{
+				"inline_keyboard": [][]map[string]any{
+					{{"text": "⚠️ Sí, reiniciar todos mis datos", "callback_data": "acct:reset:confirm:" + tokenID}},
+					{{"text": "❌ Cancelar", "callback_data": "acct:reset:cancel:" + tokenID}},
+				},
+			}
+			EnviarMensajeTelegram(s, client, chatID, "⚠️ *¿Reiniciar todos tus datos financieros?*\n\nEsto borrará de forma irreversible tus movimientos, papelera, deudas, chanchitas, topes, metas/juntas, tarjetas, suscripciones, historial IA y mensajes recientes del bot (< 48h).\n\n✅ *Tu cuenta web y vinculación con Telegram se conservarán.*\n⏳ Esta confirmación expira en 2 minutos.", kb)
+			return
+		}
+		if cmd == "/eliminarcuenta" {
+			tokenID := services.NewShortID(12)
+			nowIso := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
+			_, _ = db.Exec(
+				"INSERT INTO pending_actions (id, user_id, chat_id, action_type, payload_json, status, created_at) VALUES (?, ?, ?, 'delete_account', '{}', 'pending', ?)",
+				tokenID, user.ID, chatID, nowIso,
+			)
+			kb := map[string]any{
+				"inline_keyboard": [][]map[string]any{
+					{{"text": "🗑️ Sí, eliminar mi cuenta definitivamente", "callback_data": "acct:delete:confirm:" + tokenID}},
+					{{"text": "❌ Cancelar", "callback_data": "acct:delete:cancel:" + tokenID}},
+				},
+			}
+			EnviarMensajeTelegram(s, client, chatID, "🚨 *¿Eliminar tu cuenta y todos tus datos definitivamente?*\n\n• Se borrará el 100% de tu cuenta y datos del servidor (irreversible).\n• El bot eliminará automáticamente sus mensajes de las últimas 48h.\n• Para mensajes más antiguos (> 48h) o tus propios mensajes podrás usar *⋮ → Vaciar historial* en Telegram.\n\n⏳ Esta confirmación expira en 2 minutos.", kb)
+			return
+		}
 		if cmd == "/desvincular" {
 			if uid, ok := services.UnlinkTelegramByChatID(db, chatID); ok {
 				ws.BroadcastToUser(uid, "account_updated", map[string]any{"telegram_linked": false})
@@ -1096,6 +1221,8 @@ func RegistrarComandosTelegram(s config.Settings, client *http.Client) {
 		{"command": "cuota", "description": "Ver tus consultas IA disponibles hoy"},
 		{"command": "vincular", "description": "Vincular cuenta web (/vincular CODIGO)"},
 		{"command": "desvincular", "description": "Desvincular tu cuenta de Telegram"},
+		{"command": "borrardatos", "description": "Reiniciar tus datos (conservando la cuenta)"},
+		{"command": "eliminarcuenta", "description": "Eliminar tu cuenta y todos tus datos"},
 		{"command": "ayuda", "description": "Ver guía rápida de uso"},
 	}
 	b, _ := json.Marshal(map[string]any{"commands": commands})
@@ -1121,6 +1248,10 @@ func RunTelegramPolling(ctx context.Context, s config.Settings, db *sql.DB, clie
 		return
 	}
 	_, _ = client.Post(s.TelegramAPIURL()+"/deleteWebhook", "application/json", strings.NewReader(`{"drop_pending_updates":false}`))
+	setBotMessageTracker(func(chatID, msgID int64) {
+		services.TrackTelegramBotMessage(db, chatID, msgID)
+	})
+	defer setBotMessageTracker(nil)
 	RegistrarComandosTelegram(s, client)
 	log.Println("Telegram Long Polling iniciado (Go).")
 	var offset int64 = 0

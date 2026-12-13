@@ -291,6 +291,14 @@ func Init(dbPath string) (*sql.DB, error) {
 		created_at TEXT NOT NULL,
 		PRIMARY KEY (user_id, media_hash)
 	);
+
+	CREATE TABLE IF NOT EXISTS telegram_bot_messages (
+		chat_id INTEGER NOT NULL,
+		message_id INTEGER NOT NULL,
+		user_id TEXT NOT NULL DEFAULT '',
+		sent_at_unix INTEGER NOT NULL,
+		PRIMARY KEY (chat_id, message_id)
+	);
 	`
 	if _, err := conn.Exec(schema); err != nil {
 		_ = conn.Close()
@@ -351,6 +359,8 @@ func Init(dbPath string) (*sql.DB, error) {
 	CREATE INDEX IF NOT EXISTS idx_savings_goals_user ON savings_goals(user_id, activo, kind);
 	CREATE INDEX IF NOT EXISTS idx_credit_cards_user ON credit_cards(user_id, activo);
 	CREATE INDEX IF NOT EXISTS idx_card_installments_card ON card_installments(user_id, card_id, activo);
+	CREATE INDEX IF NOT EXISTS idx_tg_bot_messages_user ON telegram_bot_messages(user_id, sent_at_unix DESC);
+	CREATE INDEX IF NOT EXISTS idx_tg_bot_messages_chat ON telegram_bot_messages(chat_id, sent_at_unix DESC);
 	CREATE UNIQUE INDEX IF NOT EXISTS idx_pending_subscription_source
 		ON pending_actions(chat_id, source_message_id, source_action_key)
 		WHERE action_type = 'subscription_create' AND source_message_id IS NOT NULL AND source_action_key IS NOT NULL;

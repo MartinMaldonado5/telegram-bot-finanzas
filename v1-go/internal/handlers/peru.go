@@ -3,12 +3,99 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"finanzas-bot/internal/models"
 	"finanzas-bot/internal/services"
 	"github.com/go-chi/chi/v5"
 )
+
+func (s *Server) resetUserData(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Password    string `json:"password"`
+		ConfirmText string `json:"confirm_text"`
+		ClearBotMsg bool   `json:"clear_bot_messages"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "JSON inválido.")
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(body.ConfirmText), "REINICIAR") {
+		writeErr(w, http.StatusUnprocessableEntity, "Debes escribir la palabra REINICIAR para confirmar.")
+		return
+	}
+	if _, err := services.AuthenticateUser(s.DB, user.Email, body.Password); err != nil {
+		writeErr(w, http.StatusUnauthorized, "La contraseña ingresada es incorrecta.")
+		return
+	}
+	var recentIDs []int64
+	if body.ClearBotMsg && user.TelegramChatID != nil && *user.TelegramChatID != 0 {
+		recentIDs = services.GetRecentTelegramBotMessages(s.DB, user.ID, *user.TelegramChatID)
+	}
+	if err := services.ResetUserData(s.DB, user.ID); err != nil {
+		writeErr(w, http.StatusInternalServerError, "No se pudieron reiniciar tus datos.")
+		return
+	}
+	if body.ClearBotMsg && user.TelegramChatID != nil && *user.TelegramChatID != 0 {
+		chatID := *user.TelegramChatID
+		ids := recentIDs
+		go func() {
+			n := services.BorrarMensajesTelegramRecientes(s.Settings, s.HTTPClient, chatID, ids)
+			msg := fmt.Sprintf("🧹 *Datos reiniciados desde la web*\nTodos tus movimientos, deudas, topes, metas, tarjetas e historial de IA fueron borrados.\n• Mensajes recientes del bot limpiados: *%d*\n• Tu cuenta y vinculación siguen activas.", n)
+			services.EnviarAvisoDespedidaTelegram(s.Settings, s.HTTPClient, chatID, msg)
+		}()
+	}
+	s.WsManager.BroadcastToUser(user.ID, "transactions_updated", map[string]any{"reset": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "resultado": "datos_reiniciados"})
+}
+
+func (s *Server) deleteUserAccount(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Password    string `json:"password"`
+		ConfirmText string `json:"confirm_text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "JSON inválido.")
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(body.ConfirmText), "ELIMINAR") {
+		writeErr(w, http.StatusUnprocessableEntity, "Debes escribir la palabra ELIMINAR para confirmar.")
+		return
+	}
+	if _, err := services.AuthenticateUser(s.DB, user.Email, body.Password); err != nil {
+		writeErr(w, http.StatusUnauthorized, "La contraseña ingresada es incorrecta.")
+		return
+	}
+	chatIDPtr, recentIDs, err := services.DeleteUserAccount(s.DB, user.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "No se pudo eliminar tu cuenta.")
+		return
+	}
+	s.WsManager.BroadcastToUser(user.ID, "account_deleted", map[string]any{"deleted": true})
+	http.SetCookie(w, &http.Cookie{
+		Name: services.SessionCookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
+	if chatIDPtr != nil && *chatIDPtr != 0 {
+		chatID := *chatIDPtr
+		ids := recentIDs
+		go func() {
+			n := services.BorrarMensajesTelegramRecientes(s.Settings, s.HTTPClient, chatID, ids)
+			msg := fmt.Sprintf("🗑️ *Cuenta y datos eliminados definitivamente*\n• Se borró el 100%% de tu información en el servidor.\n• Se eliminaron *%d* mensajes recientes del bot (< 48h).\n\nℹ️ Por seguridad de Telegram, para borrar mensajes antiguos (> 48h) o tus propios mensajes toca *⋮ → Vaciar historial* (o *Eliminar chat*) aquí en Telegram.", n)
+			services.EnviarAvisoDespedidaTelegram(s.Settings, s.HTTPClient, chatID, msg)
+		}()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "resultado": "cuenta_eliminada"})
+}
 
 func (s *Server) obtenerInsightsPeru(w http.ResponseWriter, r *http.Request) {
 	user, ok := s.requireUser(w, r)

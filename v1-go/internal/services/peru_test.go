@@ -197,3 +197,54 @@ func TestBudgetsGoalsJuntasAndCreditCards(t *testing.T) {
 		t.Fatalf("PagarCuotaTarjeta inesperado: err=%v res=%+v", err, paid)
 	}
 }
+
+func TestAccountResetAndDeleteIsolation(t *testing.T) {
+	database, err := db.Init(newTempDB(t))
+	if err != nil {
+		t.Fatalf("db.Init: %v", err)
+	}
+	defer database.Close()
+
+	uA, _ := services.RegisterUser(database, "Ana", "ana.del@peru.pe", "ClaveSegura#2026")
+	uB, _ := services.RegisterUser(database, "Beto", "beto.keep@peru.pe", "ClaveSegura#2026")
+	hoy := config.LimaTodayStr()
+
+	// Vincular Telegram a uA y registrar mensajes recientes del bot
+	code, _, _ := services.CreateTelegramLinkCode(database, uA.ID)
+	_, _ = services.RedeemTelegramLinkCode(database, code, 99112233)
+	services.TrackTelegramBotMessage(database, 99112233, 501)
+	services.TrackTelegramBotMessage(database, 99112233, 502)
+
+	_, _ = services.InsertarTransaccion(database, uA.ID, 50, "egreso", "Comida", "Menú A", hoy, "PEN", nil, nil, "Yape")
+	_, _ = services.InsertarTransaccion(database, uB.ID, 70, "egreso", "Comida", "Menú B", hoy, "PEN", nil, nil, "Plin")
+	_, _ = services.CrearDeudaDetallada(database, uA.ID, models.DeudaInput{Persona: "Luis", Monto: 30, Tipo: "me_deben"})
+	_, _ = services.GuardarPresupuesto(database, uA.ID, models.PresupuestoInput{Categoria: "Comida", MontoLimite: 200, Periodo: "mensual"})
+
+	// 1. Reset de datos de uA conserva cuenta pero limpia dominio y no toca uB
+	if err := services.ResetUserData(database, uA.ID); err != nil {
+		t.Fatalf("ResetUserData: %v", err)
+	}
+	txA, _ := services.ListarTransaccionesDB(database, uA.ID, 10)
+	txB, _ := services.ListarTransaccionesDB(database, uB.ID, 10)
+	if len(txA) != 0 || len(txB) != 1 {
+		t.Fatalf("reset contaminado: txA=%d txB=%d", len(txA), len(txB))
+	}
+	if _, err := services.GetUserByID(database, uA.ID); err != nil {
+		t.Fatalf("ResetUserData no debía borrar el usuario: %v", err)
+	}
+
+	// 2. Eliminación total de cuenta uA devuelve chatID + recentIDs y no toca uB
+	chatPtr, recentIDs, err := services.DeleteUserAccount(database, uA.ID)
+	if err != nil {
+		t.Fatalf("DeleteUserAccount: %v", err)
+	}
+	if chatPtr == nil || *chatPtr != 99112233 || len(recentIDs) != 2 {
+		t.Fatalf("esperaba chatID=99112233 y 2 recentIDs, obtuvo chat=%v ids=%v", chatPtr, recentIDs)
+	}
+	if _, err := services.GetUserByID(database, uA.ID); err == nil {
+		t.Fatalf("usuario A aún existe tras DeleteUserAccount")
+	}
+	if _, err := services.GetUserByID(database, uB.ID); err != nil {
+		t.Fatalf("usuario B fue afectado indebidamente: %v", err)
+	}
+}

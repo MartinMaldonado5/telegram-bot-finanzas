@@ -148,6 +148,8 @@ func (s *Server) Routes() http.Handler {
 	r.Post("/auth/register", s.register)
 	r.Post("/auth/login", s.login)
 	r.Post("/auth/logout", s.logout)
+	r.Post("/auth/reset-data", s.resetUserData)
+	r.Delete("/auth/account", s.deleteUserAccount)
 	r.Post("/auth/telegram/link-code", s.createTelegramLinkCode)
 	r.Delete("/auth/telegram/link", s.unlinkTelegram)
 

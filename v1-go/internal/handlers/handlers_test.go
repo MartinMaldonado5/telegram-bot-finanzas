@@ -209,4 +209,37 @@ func TestMultiUserRegistrationIsolationAndTelegramCode(t *testing.T) {
 	if recIns.Code != http.StatusOK || !strings.Contains(recIns.Body.String(), "gasto_hormiga") {
 		t.Fatalf("insights/peru devolvió %d: %s", recIns.Code, recIns.Body.String())
 	}
+
+	// Zona de peligro: contraseña incorrecta -> 401; reset válido -> 200; delete cuenta -> 200 y luego 401
+	reqBadReset := httptest.NewRequest(http.MethodPost, "/auth/reset-data", strings.NewReader(`{"password":"Wrong","confirm_text":"REINICIAR"}`))
+	reqBadReset.AddCookie(cookieA)
+	recBadReset := httptest.NewRecorder()
+	router.ServeHTTP(recBadReset, reqBadReset)
+	if recBadReset.Code != http.StatusUnauthorized {
+		t.Fatalf("esperaba 401 con clave errónea, obtuvo %d", recBadReset.Code)
+	}
+
+	reqReset := httptest.NewRequest(http.MethodPost, "/auth/reset-data", strings.NewReader(`{"password":"Password123!","confirm_text":"REINICIAR"}`))
+	reqReset.AddCookie(cookieA)
+	recReset := httptest.NewRecorder()
+	router.ServeHTTP(recReset, reqReset)
+	if recReset.Code != http.StatusOK {
+		t.Fatalf("reset-data devolvió %d: %s", recReset.Code, recReset.Body.String())
+	}
+
+	reqDelAcct := httptest.NewRequest(http.MethodDelete, "/auth/account", strings.NewReader(`{"password":"Password123!","confirm_text":"ELIMINAR"}`))
+	reqDelAcct.AddCookie(cookieA)
+	recDelAcct := httptest.NewRecorder()
+	router.ServeHTTP(recDelAcct, reqDelAcct)
+	if recDelAcct.Code != http.StatusOK {
+		t.Fatalf("delete account devolvió %d: %s", recDelAcct.Code, recDelAcct.Body.String())
+	}
+
+	reqAfterDel := httptest.NewRequest(http.MethodGet, "/transacciones", nil)
+	reqAfterDel.AddCookie(cookieA)
+	recAfterDel := httptest.NewRecorder()
+	router.ServeHTTP(recAfterDel, reqAfterDel)
+	if recAfterDel.Code != http.StatusUnauthorized {
+		t.Fatalf("esperaba 401 tras eliminar cuenta, obtuvo %d", recAfterDel.Code)
+	}
 }

@@ -1968,8 +1968,46 @@ textarea.form-control {
   justify-content: flex-end;
 }
 
+.danger-zone-card {
+  border-color: rgba(255, 69, 58, 0.28) !important;
+  background: linear-gradient(180deg, rgba(255, 69, 58, 0.06) 0%, var(--glass-bg) 100%) !important;
+}
+
+.danger-zone-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.danger-action-box {
+  padding: 0.95rem 1rem;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.danger-action-box.danger-hard {
+  border-color: rgba(255, 69, 58, 0.28);
+  background: rgba(255, 69, 58, 0.06);
+}
+
+.btn-danger {
+  background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%) !important;
+  color: #fff !important;
+  border: 1px solid rgba(255, 110, 110, 0.4) !important;
+  box-shadow: 0 8px 22px rgba(239, 68, 68, 0.28);
+}
+
+.btn-danger:hover {
+  filter: brightness(1.08);
+}
+
 @media (max-width: 919px) {
-  .peru-insights-grid {
+  .peru-insights-grid,
+  .danger-zone-grid {
     grid-template-columns: 1fr;
   }
 }
