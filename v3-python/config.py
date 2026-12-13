@@ -71,6 +71,9 @@ class Settings(BaseModel):
     openai_model: str = Field(
         default_factory=lambda: os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip("'\" ") or "gpt-4o-mini"
     )
+    openai_vision_model: str = Field(
+        default_factory=lambda: os.getenv("OPENAI_VISION_MODEL", "gpt-6-luna").strip("'\" ") or "gpt-6-luna"
+    )
     openai_transcribe_model: str = Field(
         default_factory=lambda: os.getenv("OPENAI_TRANSCRIBE_MODEL", "whisper-1").strip("'\" ") or "whisper-1"
     )

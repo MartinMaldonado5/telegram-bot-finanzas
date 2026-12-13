@@ -1,6 +1,6 @@
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 
 from config import logger, obtener_fecha_hora_lima, settings
 from database import get_db
@@ -8,13 +8,17 @@ from models import Transaction, TransactionResponse
 from services.currency import consultar_tipo_cambio
 from services.exporter import generar_csv_transacciones, generar_xlsx_transacciones
 from services.ledger import (
+    TransactionNotFoundError,
+    archivar_transaccion,
     buscar_transacciones_db,
     insertar_transaccion,
+    listar_transacciones_eliminadas,
     listar_transacciones_db,
     normalizar_categoria,
     obtener_resumen_general,
+    restaurar_transaccion,
 )
-from services.vision import analizar_recibo_con_ia
+from services.vision import MAX_RECEIPT_BYTES, analizar_recibo_con_ia
 from services.web_auth import require_web_auth
 from services.ws_manager import ws_manager
 
@@ -50,14 +54,21 @@ async def crear_transaccion(trans: Transaction):
         await ws_manager.broadcast("transactions_updated", tx)
         return tx
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Error al guardar: {exc}")
+        logger.error(f"Error al guardar transacción: {exc}", exc_info=True)
+        raise HTTPException(status_code=500, detail="No se pudo guardar la transacción.")
 
 
 @router.post("/transacciones/escanear-recibo", status_code=201)
 async def escanear_recibo(file: UploadFile = File(...)):
     try:
-        content = await file.read()
-        extracted = await analizar_recibo_con_ia(content, file.content_type or "image/jpeg")
+        content = await file.read(MAX_RECEIPT_BYTES + 1)
+        if len(content) > MAX_RECEIPT_BYTES:
+            raise HTTPException(status_code=413, detail="El archivo supera el límite de 20 MB.")
+        extracted = await analizar_recibo_con_ia(
+            content,
+            file.content_type or "image/jpeg",
+            filename=file.filename,
+        )
         tx = await insertar_transaccion(
             monto=float(extracted["monto"]),
             tipo=extracted["tipo"],
@@ -70,13 +81,17 @@ async def escanear_recibo(file: UploadFile = File(...)):
         )
         await ws_manager.broadcast("transactions_updated", tx)
         return {**tx, "duplicate_warning": extracted.get("duplicate_warning", "")}
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        logger.error(f"Error al escanear recibo en la web: {exc}")
-        raise HTTPException(status_code=500, detail=f"Error al analizar el recibo con IA: {exc}")
+        logger.error(f"Error al escanear recibo en la web: {exc}", exc_info=True)
+        raise HTTPException(status_code=500, detail="No se pudo analizar el recibo con IA.")
 
 
 @router.get("/transacciones", response_model=List[TransactionResponse])
-async def listar_transacciones(limit: int = 100):
+async def listar_transacciones(limit: int = Query(100, ge=1, le=500)):
     return await listar_transacciones_db(limit=limit)
 
 
@@ -89,7 +104,7 @@ async def buscar_transacciones_api(
     monto_maximo: Optional[float] = None,
     tipo: Optional[str] = None,
     texto: Optional[str] = None,
-    limit: int = 100,
+    limit: int = Query(100, ge=1, le=500),
 ):
     return await buscar_transacciones_db(
         fecha_inicio=fecha_inicio,
@@ -155,17 +170,29 @@ async def editar_transaccion(tx_id: str, trans: Transaction):
 
     cat_clean = normalizar_categoria(trans.categoria, tipo_clean)
     async with get_db() as db:
-        cur = await db.execute("SELECT fecha_registro FROM transactions WHERE id = ?", (tx_id,))
+        cur = await db.execute(
+            "SELECT fecha_registro FROM transactions WHERE id = ? AND deleted_at IS NULL", (tx_id,)
+        )
         row = await cur.fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="La transacción no existe.")
         await db.execute(
             """
             UPDATE transactions
-            SET monto = ?, tipo = ?, categoria = ?, descripcion = ?, fecha = ?
-            WHERE id = ?
+            SET monto = ?, tipo = ?, categoria = ?, descripcion = ?, fecha = ?,
+                moneda_original = ?, monto_original = ?
+            WHERE id = ? AND deleted_at IS NULL
             """,
-            (monto_final, tipo_clean, cat_clean, desc, fecha_str, tx_id),
+            (
+                monto_final,
+                tipo_clean,
+                cat_clean,
+                desc,
+                fecha_str,
+                moneda,
+                float(trans.monto),
+                tx_id,
+            ),
         )
         await db.commit()
         fecha_reg = row["fecha_registro"]
@@ -184,16 +211,32 @@ async def editar_transaccion(tx_id: str, trans: Transaction):
     return tx_updated
 
 
+@router.get("/transacciones/eliminadas")
+async def listar_transacciones_eliminadas_api(limit: int = Query(100, ge=1, le=500)):
+    return await listar_transacciones_eliminadas(limit=limit)
+
+
+@router.post("/transacciones/eliminadas/{tx_id}/restaurar")
+async def restaurar_transaccion_api(tx_id: str):
+    try:
+        transaction = await restaurar_transaccion(tx_id)
+    except TransactionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await ws_manager.broadcast("transactions_updated", transaction)
+    await ws_manager.broadcast("deleted_transactions_updated", {"restored_id": tx_id})
+    return {"resultado": "restaurado", "transaction": transaction}
+
+
 @router.delete("/transacciones/{tx_id}", status_code=200)
 async def eliminar_transaccion(tx_id: str):
-    async with get_db() as db:
-        cur = await db.execute("SELECT id FROM transactions WHERE id = ?", (tx_id,))
-        if not await cur.fetchone():
-            raise HTTPException(status_code=404, detail="La transacción no existe.")
-        await db.execute("DELETE FROM transactions WHERE id = ?", (tx_id,))
-        await db.commit()
-    await ws_manager.broadcast("transactions_updated", {"deleted_id": tx_id})
-    return {"resultado": "eliminado", "id": tx_id}
+    try:
+        result = await archivar_transaccion(tx_id)
+    except TransactionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if result["status"] == "archived":
+        await ws_manager.broadcast("transactions_updated", {"deleted_id": tx_id})
+        await ws_manager.broadcast("deleted_transactions_updated", {"deleted_id": tx_id})
+    return {"resultado": result["status"], "id": tx_id}
 
 
 @router.get("/resumen", tags=["General"])

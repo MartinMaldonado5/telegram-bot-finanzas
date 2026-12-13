@@ -10,17 +10,20 @@ Bot de Telegram y Panel Web en tiempo real para registrar ingresos, egresos, deu
 
 ## Qué incluye `v3-python/`
 - **Base de datos SQLite local** (`v3-python/data/finanzas.db`), sin dependencia de Firestore ni Firebase Auth.
-- **Motor IA optimizado con LangChain + OpenAI API**: un único agente directo con *tool calling*, visión multimodal (detecta **ingreso o egreso** en capturas de Yape, Plin, bancos, boletas y PDFs) y transcripción de notas de voz.
+- **Motor IA con LangChain + OpenAI API**: un agente con *tool calling*, imágenes y PDFs de Telegram analizados con **GPT-6 Luna** (incluye PDFs escaneados), más transcripción de notas de voz.
 - **Vista previa con botones inline en Telegram**: antes de guardar un movimiento en SQLite, puedes pulsar `Confirmar`, `Cambiar Ingreso/Egreso`, `Categoría` o `Cancelar`.
 - **Detección de duplicados**: verifica hash SHA-256 de capturas/PDFs y coincidencias recientes por monto/fecha.
 - **Recordatorios automáticos**: notifica por Telegram cuando llega la fecha programada.
+- **Control de suscripciones personales**: registra servicios, importe, frecuencia y próxima renovación; avisa antes del cobro y, al pulsar **Ya pagué**, crea un único egreso en SQLite.
 - **Panel Web en tiempo real (`/`)**: actualizado vía WebSocket (`/ws`), con gráficos ApexCharts, filtros y exportación **CSV / Excel (`.xlsx`)**.
+- **Papelera de movimientos**: archiva y restaura transacciones sin mezclarlas con balances, gráficos ni exportaciones.
 
 ## Arranque rápido en local (`v3-python`)
 
-1. Copia `.env.example` a `.env` en la raíz del proyecto y completa:
+1. Copia `.env.example` a `v3-python/.env` (recomendado para local y Docker Compose; en local también se carga `.env` en la raíz) y completa:
    - `TELEGRAM_BOT_TOKEN`
    - `OPENAI_API_KEY`
+   - `OPENAI_VISION_MODEL` (por defecto `gpt-6-luna`, para imágenes y PDFs)
    - *(Opcional)* `TELEGRAM_ALLOWED_CHAT_ID` (si lo dejas vacío, el primer `/start` en Telegram quedará autorizado automáticamente).
 2. Instala dependencias (o usa el entorno virtual `v3-python/.venv`):
    ```powershell
@@ -30,8 +33,8 @@ Bot de Telegram y Panel Web en tiempo real para registrar ingresos, egresos, deu
    ```
 3. Inicia la aplicación (levanta el panel web y el polling de Telegram juntos):
    ```powershell
-   .\.venv\Scripts\uvicorn main:app --host 127.0.0.1 --port 8000
+   .\.venv\Scripts\uvicorn main:app --host 127.0.0.1 --port 8001
    ```
-4. Abre `http://127.0.0.1:8000` en tu navegador y escribe `/start` a tu bot en Telegram.
+4. Abre `http://127.0.0.1:8001` en tu navegador y escribe `/start` a tu bot en Telegram.
 
 > **Nota sobre versiones paralelas:** Telegram no permite dos procesos haciendo *polling* simultáneo con el mismo `TELEGRAM_BOT_TOKEN` (`409 Conflict`). Detén una versión antes de arrancar otra, o usa un token distinto para pruebas.

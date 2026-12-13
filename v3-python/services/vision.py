@@ -1,12 +1,11 @@
 import base64
 from functools import lru_cache
-import io
 import time
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from langchain_core.messages import HumanMessage
 from langchain_openai import ChatOpenAI
-from pypdf import PdfReader
 
 from config import logger, obtener_fecha_hora_lima, settings
 from models import ExtractedTransaction
@@ -18,39 +17,41 @@ from services.ledger import (
     normalizar_categoria,
 )
 
+MAX_RECEIPT_BYTES = 20 * 1024 * 1024
+
 
 @lru_cache(maxsize=4)
 def _build_vision_structured_llm(model: str, api_key: str):
-    llm = ChatOpenAI(model=model, api_key=api_key, temperature=0.1)
+    llm = ChatOpenAI(
+        model=model,
+        api_key=api_key,
+        use_responses_api=True,
+        reasoning_effort="low",
+    )
     return llm.with_structured_output(ExtractedTransaction)
 
 
 def _get_vision_llm():
     if not settings.openai_api_key or settings.openai_api_key.startswith("PEGA_AQUI"):
         raise ValueError("OPENAI_API_KEY no está configurada en .env")
-    return _build_vision_structured_llm(settings.openai_model, settings.openai_api_key)
-
-
-def extraer_texto_pdf(pdf_bytes: bytes) -> str:
-    """Extrae texto legible de un PDF local usando pypdf."""
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    chunks = []
-    for page in reader.pages[:5]:
-        txt = page.extract_text() or ""
-        if txt.strip():
-            chunks.append(txt.strip())
-    return "\n\n".join(chunks).strip()
+    return _build_vision_structured_llm(settings.openai_vision_model, settings.openai_api_key)
 
 
 async def analizar_recibo_con_ia(
     content: bytes,
     content_type: str = "image/jpeg",
     caption: str = "",
+    filename: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Analiza una captura o boleta (imagen o PDF) con OpenAI + LangChain.
-    Detecta si es 'ingreso' o 'egreso', normaliza la moneda a PEN y advierte duplicados.
+    Analiza recibos enviados por Telegram/web con GPT-6 Luna mediante Responses API.
+    Los PDFs se envían como archivos para que el modelo lea texto y páginas escaneadas.
     """
+    if not content:
+        raise ValueError("El archivo recibido está vacío.")
+    if len(content) > MAX_RECEIPT_BYTES:
+        raise ValueError("El archivo supera el límite de 20 MB para análisis.")
+
     t0 = time.perf_counter()
     media_hash = calcular_sha256(content)
     dup_media = await buscar_duplicado_media(media_hash)
@@ -73,27 +74,45 @@ async def analizar_recibo_con_ia(
     if caption:
         instrucciones += f"\nNota o contexto adicional del usuario: {caption}"
 
-    mime = (content_type or "image/jpeg").lower()
+    mime = (content_type or "image/jpeg").lower().split(";", 1)[0].strip()
     if mime == "application/pdf":
-        texto_pdf = extraer_texto_pdf(content)
-        if not texto_pdf:
-            raise ValueError("El PDF no contiene texto legible para extraer (puede ser un PDF escaneado sin OCR).")
-        msg = HumanMessage(content=f"{instrucciones}\n\nCONTENIDO DEL PDF:\n{texto_pdf[:12000]}")
-    else:
+        filename_safe = Path(filename or "comprobante.pdf").name
+        if not filename_safe.lower().endswith(".pdf"):
+            filename_safe = "comprobante.pdf"
         b64 = base64.b64encode(content).decode("ascii")
-        img_mime = mime if mime.startswith("image/") else "image/jpeg"
+        msg = HumanMessage(
+            content=[
+                {"type": "text", "text": instrucciones + "\nAnaliza todas las páginas del PDF, incluidas las escaneadas."},
+                {
+                    "type": "file",
+                    "file": {
+                        "filename": filename_safe,
+                        "file_data": f"data:application/pdf;base64,{b64}",
+                        "detail": "high",
+                    },
+                },
+            ]
+        )
+    elif mime.startswith("image/"):
+        img_mime = mime
+        b64 = base64.b64encode(content).decode("ascii")
         msg = HumanMessage(
             content=[
                 {"type": "text", "text": instrucciones},
-                {"type": "image_url", "image_url": {"url": f"data:{img_mime};base64,{b64}"}},
+                {"type": "image_url", "image_url": {"url": f"data:{img_mime};base64,{b64}", "detail": "high"}},
             ]
         )
+    else:
+        raise ValueError("El archivo debe ser una imagen compatible o un PDF.")
 
     t_llm0 = time.perf_counter()
     extracted: ExtractedTransaction = await llm.ainvoke([msg])
     llm_ms = (time.perf_counter() - t_llm0) * 1000
     total_ms = (time.perf_counter() - t0) * 1000
-    logger.info(f"[PROFILING] Vision ({mime}, {len(content)} bytes): openai={llm_ms:.0f}ms total={total_ms:.0f}ms")
+    logger.info(
+        f"[PROFILING] Vision ({mime}, model={settings.openai_vision_model}, "
+        f"{len(content)} bytes): openai={llm_ms:.0f}ms total={total_ms:.0f}ms"
+    )
     moneda_orig = (extracted.moneda or "PEN").upper().strip()
     monto_orig = float(extracted.monto)
     monto_pen = monto_orig

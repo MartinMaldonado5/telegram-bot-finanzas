@@ -2,9 +2,15 @@ import hashlib
 import uuid
 from typing import Any, Dict, List, Optional
 
+import aiosqlite
+
 from config import obtener_fecha_hora_lima
 from database import get_db
 from models import CATEGORIAS_PERMITIDAS
+
+
+class TransactionNotFoundError(ValueError):
+    """The requested transaction or archived record does not exist."""
 
 
 def normalizar_categoria(categoria: str, tipo: str = "egreso") -> str:
@@ -87,7 +93,7 @@ async def buscar_duplicado_reciente(monto: float, tipo: str, fecha: str) -> Opti
     async with get_db() as db:
         cur = await db.execute(
             "SELECT id, monto, tipo, categoria, descripcion, fecha "
-            "FROM transactions WHERE ABS(monto - ?) < 0.01 AND tipo = ? AND fecha = ? "
+            "FROM transactions WHERE deleted_at IS NULL AND ABS(monto - ?) < 0.01 AND tipo = ? AND fecha = ? "
             "ORDER BY fecha_registro DESC LIMIT 1",
             (float(monto), tipo.lower(), fecha),
         )
@@ -106,6 +112,34 @@ async def insertar_transaccion(
     media_hash: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Inserta una transacción en SQLite y registra su hash si proviene de captura/PDF."""
+    async with get_db() as db:
+        tx = await insertar_transaccion_en_conexion(
+            db,
+            monto=monto,
+            tipo=tipo,
+            categoria=categoria,
+            descripcion=descripcion,
+            fecha=fecha,
+            moneda_original=moneda_original,
+            monto_original=monto_original,
+            media_hash=media_hash,
+        )
+        await db.commit()
+    return tx
+
+
+async def insertar_transaccion_en_conexion(
+    db: aiosqlite.Connection,
+    monto: float,
+    tipo: str,
+    categoria: str,
+    descripcion: str = "",
+    fecha: Optional[str] = None,
+    moneda_original: str = "PEN",
+    monto_original: Optional[float] = None,
+    media_hash: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Inserta una transacción en una conexión abierta, para operaciones atómicas."""
     tipo_clean = tipo.lower().strip()
     if tipo_clean not in ("ingreso", "egreso"):
         raise ValueError("El tipo debe ser 'ingreso' o 'egreso'.")
@@ -117,36 +151,34 @@ async def insertar_transaccion(
     fecha_registro = obtener_fecha_hora_lima().isoformat()
     tx_id = uuid.uuid4().hex[:16]
 
-    async with get_db() as db:
+    await db.execute(
+        """
+        INSERT INTO transactions
+            (id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            tx_id,
+            float(monto),
+            tipo_clean,
+            cat_clean,
+            (descripcion or "").strip(),
+            fecha_str,
+            fecha_registro,
+            moneda_original.upper(),
+            float(monto_original) if monto_original is not None else float(monto),
+            media_hash,
+        ),
+    )
+    if media_hash:
         await db.execute(
             """
-            INSERT INTO transactions
-                (id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT OR REPLACE INTO processed_media
+                (media_hash, transaction_id, descripcion, monto, fecha, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (
-                tx_id,
-                float(monto),
-                tipo_clean,
-                cat_clean,
-                (descripcion or "").strip(),
-                fecha_str,
-                fecha_registro,
-                moneda_original.upper(),
-                float(monto_original) if monto_original is not None else float(monto),
-                media_hash,
-            ),
+            (media_hash, tx_id, (descripcion or "").strip(), float(monto), fecha_str, fecha_registro),
         )
-        if media_hash:
-            await db.execute(
-                """
-                INSERT OR REPLACE INTO processed_media
-                    (media_hash, transaction_id, descripcion, monto, fecha, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (media_hash, tx_id, (descripcion or "").strip(), float(monto), fecha_str, fecha_registro),
-            )
-        await db.commit()
 
     return {
         "id": tx_id,
@@ -169,6 +201,7 @@ async def obtener_resumen_general() -> Dict[str, Any]:
                 COALESCE(SUM(CASE WHEN tipo = 'ingreso' THEN monto ELSE 0 END), 0.0) AS total_ingresos,
                 COALESCE(SUM(CASE WHEN tipo = 'egreso' THEN monto ELSE 0 END), 0.0) AS total_egresos
             FROM transactions
+            WHERE deleted_at IS NULL
             """
         )
         totals = await cur.fetchone()
@@ -183,6 +216,7 @@ async def obtener_resumen_general() -> Dict[str, Any]:
                 COALESCE(SUM(CASE WHEN tipo = 'egreso' THEN monto ELSE 0 END), 0.0) AS egresos,
                 COUNT(*) AS count
             FROM transactions
+            WHERE deleted_at IS NULL
             GROUP BY categoria
             """
         )
@@ -210,6 +244,7 @@ async def listar_transacciones_db(limit: int = 100) -> List[Dict[str, Any]]:
             """
             SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro
             FROM transactions
+            WHERE deleted_at IS NULL
             ORDER BY fecha DESC, fecha_registro DESC
             LIMIT ?
             """,
@@ -229,7 +264,7 @@ async def buscar_transacciones_db(
     texto_buscar: Optional[str] = None,
     limit: int = 100,
 ) -> List[Dict[str, Any]]:
-    clauses: List[str] = []
+    clauses: List[str] = ["deleted_at IS NULL"]
     params: List[Any] = []
 
     if tipo:
@@ -271,3 +306,109 @@ async def buscar_transacciones_db(
         )
         rows = await cur.fetchall()
     return [{**dict(r), "moneda": "PEN"} for r in rows]
+
+
+async def archivar_transaccion(tx_id: str) -> Dict[str, Any]:
+    """Soft-delete a transaction while preserving its linked payment references."""
+    deleted_at = obtener_fecha_hora_lima().isoformat()
+    async with get_db() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute(
+                "SELECT * FROM transactions WHERE id = ? AND deleted_at IS NULL", (tx_id,)
+            )
+            row = await cur.fetchone()
+            if not row:
+                cur = await db.execute("SELECT * FROM deleted_transactions WHERE id = ?", (tx_id,))
+                archived = await cur.fetchone()
+                await db.rollback()
+                if archived:
+                    return {"status": "already_archived", "transaction": dict(archived)}
+                raise TransactionNotFoundError("La transacción no existe.")
+
+            transaction = dict(row)
+            await db.execute(
+                """
+                INSERT INTO deleted_transactions (
+                    id, monto, tipo, categoria, descripcion, fecha, fecha_registro,
+                    moneda_original, monto_original, media_hash, deleted_at, deletion_reason
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'user')
+                """,
+                (
+                    transaction["id"], transaction["monto"], transaction["tipo"],
+                    transaction["categoria"], transaction["descripcion"], transaction["fecha"],
+                    transaction["fecha_registro"], transaction["moneda_original"],
+                    transaction["monto_original"], transaction["media_hash"], deleted_at,
+                ),
+            )
+            await db.execute(
+                "UPDATE transactions SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+                (deleted_at, tx_id),
+            )
+            await db.commit()
+            transaction["deleted_at"] = deleted_at
+            return {"status": "archived", "transaction": transaction}
+        except Exception:
+            await db.rollback()
+            raise
+
+
+async def listar_transacciones_eliminadas(limit: int = 100) -> List[Dict[str, Any]]:
+    safe_limit = max(1, min(int(limit), 500))
+    async with get_db() as db:
+        cur = await db.execute(
+            """
+            SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro,
+                   moneda_original, monto_original, media_hash, deleted_at, deletion_reason
+            FROM deleted_transactions
+            ORDER BY deleted_at DESC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        )
+        rows = await cur.fetchall()
+    return [{**dict(row), "moneda": "PEN"} for row in rows]
+
+
+async def restaurar_transaccion(tx_id: str) -> Dict[str, Any]:
+    """Restore an archived transaction to the active ledger atomically."""
+    async with get_db() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute("SELECT * FROM deleted_transactions WHERE id = ?", (tx_id,))
+            archived = await cur.fetchone()
+            if not archived:
+                raise TransactionNotFoundError("No se encontró la transacción en la papelera.")
+
+            cur = await db.execute("SELECT id FROM transactions WHERE id = ?", (tx_id,))
+            existing = await cur.fetchone()
+            if existing:
+                await db.execute(
+                    "UPDATE transactions SET deleted_at = NULL WHERE id = ?", (tx_id,)
+                )
+            else:
+                await db.execute(
+                    """
+                    INSERT INTO transactions (
+                        id, monto, tipo, categoria, descripcion, fecha, fecha_registro,
+                        moneda_original, monto_original, media_hash, deleted_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                    """,
+                    (
+                        archived["id"], archived["monto"], archived["tipo"], archived["categoria"],
+                        archived["descripcion"], archived["fecha"], archived["fecha_registro"],
+                        archived["moneda_original"], archived["monto_original"], archived["media_hash"],
+                    ),
+                )
+            await db.execute("DELETE FROM deleted_transactions WHERE id = ?", (tx_id,))
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+
+    async with get_db() as db:
+        cur = await db.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,))
+        row = await cur.fetchone()
+    if not row:
+        raise TransactionNotFoundError("No se pudo restaurar la transacción.")
+    return {**dict(row), "moneda": "PEN"}

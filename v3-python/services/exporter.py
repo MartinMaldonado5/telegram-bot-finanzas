@@ -5,6 +5,17 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _sanitize_csv_cell(value: Any) -> str:
+    """Neutraliza prefijos de fórmulas para evitar CSV Formula Injection al abrir en Excel."""
+    text = str(value or "")
+    if text and text[0] in _CSV_FORMULA_PREFIXES:
+        return f"'{text}"
+    return text
+
+
 def generar_csv_transacciones(transacciones: List[Dict[str, Any]]) -> bytes:
     """Genera un archivo CSV con BOM UTF-8 compatible con Excel en Windows."""
     buf = io.StringIO()
@@ -12,13 +23,13 @@ def generar_csv_transacciones(transacciones: List[Dict[str, Any]]) -> bytes:
     writer.writerow(["ID", "Fecha", "Tipo", "Categoría", "Descripción", "Monto (PEN)", "Fecha Registro"])
     for tx in transacciones:
         writer.writerow([
-            tx.get("id", ""),
-            tx.get("fecha", ""),
-            tx.get("tipo", ""),
-            tx.get("categoria", ""),
-            tx.get("descripcion", ""),
+            _sanitize_csv_cell(tx.get("id", "")),
+            _sanitize_csv_cell(tx.get("fecha", "")),
+            _sanitize_csv_cell(tx.get("tipo", "")),
+            _sanitize_csv_cell(tx.get("categoria", "")),
+            _sanitize_csv_cell(tx.get("descripcion", "")),
             f"{float(tx.get('monto', 0.0)):.2f}",
-            tx.get("fecha_registro", ""),
+            _sanitize_csv_cell(tx.get("fecha_registro", "")),
         ])
     return buf.getvalue().encode("utf-8-sig")
 

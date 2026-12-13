@@ -1,8 +1,12 @@
 import asyncio
-from typing import Awaitable, Callable, List, Dict, Any
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from config import logger, obtener_fecha_hora_lima
 from database import get_db
+from services.subscriptions import (
+    marcar_aviso_suscripcion_enviado,
+    suscripciones_por_notificar,
+)
 
 
 async def obtener_recordatorios_vencidos(fecha_hoy: str) -> List[Dict[str, Any]]:
@@ -46,7 +50,7 @@ async def obtener_chat_id_autorizado() -> int | None:
 
 
 async def verificar_y_enviar_recordatorios(
-    enviar_fn: Callable[[int, str], Awaitable[None]],
+    enviar_fn: Callable[..., Awaitable[Optional[Dict[str, Any]]]],
 ) -> int:
     """Revisa recordatorios vencidos hoy y envía alerta por Telegram una sola vez."""
     chat_id = await obtener_chat_id_autorizado()
@@ -63,16 +67,51 @@ async def verificar_y_enviar_recordatorios(
             f"• Fecha programada: `{rec['fecha']}`{detalle}"
         )
         try:
-            await enviar_fn(chat_id, mensaje)
-            await marcar_recordatorio_notificado(rec["id"])
-            enviados += 1
+            response = await enviar_fn(chat_id, mensaje)
+            if response is not None:
+                await marcar_recordatorio_notificado(rec["id"])
+                enviados += 1
         except Exception as exc:
             logger.error(f"No se pudo enviar alerta del recordatorio {rec['id']}: {exc}")
+
+    for subscription in await suscripciones_por_notificar():
+        days_until = int(subscription["days_until_due"])
+        if subscription["notification_stage"] == "upcoming":
+            timing = f"en {days_until} día/s"
+        elif days_until == 0:
+            timing = "hoy"
+        else:
+            timing = f"venció hace {abs(days_until)} día/s"
+
+        plan = f" · {subscription['plan_name']}" if subscription.get("plan_name") else ""
+        message = (
+            f"🔔 *Suscripción: {subscription['service_name']}{plan}*\n"
+            f"• Cobro: {subscription['currency']} {float(subscription['amount']):.2f}\n"
+            f"• Fecha: `{subscription['next_due']}` ({timing})\n\n"
+            "Pulsa *Ya pagué* cuando se haya realizado el cobro."
+        )
+        markup = {
+            "inline_keyboard": [[
+                {
+                    "text": "✅ Ya pagué",
+                    "callback_data": f"sub:paid:{subscription['id']}:{subscription['next_due']}",
+                }
+            ]]
+        }
+        try:
+            response = await enviar_fn(chat_id, message, reply_markup=markup)
+            if response is not None:
+                await marcar_aviso_suscripcion_enviado(
+                    subscription["id"], subscription["next_due"], subscription["notification_stage"]
+                )
+                enviados += 1
+        except Exception as exc:
+            logger.error(f"No se pudo enviar aviso de suscripción {subscription['id']}: {exc}")
     return enviados
 
 
 async def run_reminder_scheduler(
-    enviar_fn: Callable[[int, str], Awaitable[None]],
+    enviar_fn: Callable[..., Awaitable[Optional[Dict[str, Any]]]],
     stop_event: asyncio.Event,
     interval_seconds: int = 60,
 ) -> None:

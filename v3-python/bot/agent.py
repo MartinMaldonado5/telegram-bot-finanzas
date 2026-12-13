@@ -8,7 +8,13 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_openai import ChatOpenAI
 from openai import AsyncOpenAI
 
-from bot.tools import ALL_TOOLS, created_drafts_var, current_chat_id_var
+from bot.tools import (
+    ALL_TOOLS,
+    confirmation_action_requested_var,
+    created_drafts_var,
+    current_chat_id_var,
+    current_source_message_id_var,
+)
 from config import logger, obtener_fecha_hora_lima, settings
 from database import get_db
 
@@ -99,7 +105,14 @@ def _construir_system_prompt() -> str:
         "NO digas que ya quedó guardado definitivamente hasta que pulse Confirmar.\n"
         "4. Deudas entre personas ('le debo a X', 'X me debe') -> `registrar_deuda` / `listar_deudas`.\n"
         "5. Recordatorios de pagos futuros a servicios -> `registrar_recordatorio` / `listar_recordatorios`.\n"
-        "6. Consultas de saldo, movimientos, máximos o búsquedas -> usa las herramientas de consulta."
+        "6. Consultas de saldo, movimientos, máximos o búsquedas -> usa las herramientas de consulta.\n"
+        "7. Suscripciones personales a servicios (Netflix, Spotify, etc.): para crear una usa `proponer_suscripcion`; "
+        "debe mostrar una vista previa y esperar el botón Confirmar. Prepara como máximo una vista previa por servicio/plan "
+        "en cada mensaje; si corriges el aviso u otro dato, actualiza esa propuesta y no crees otra. "
+        "Si falta importe, moneda, frecuencia o próxima fecha, pregunta; no inventes esos datos.\n"
+        "8. Consultas de suscripciones -> `consultar_suscripciones` o `resumen_gasto_suscripciones`. "
+        "Pausar/cancelar -> `actualizar_estado_suscripcion`. Si el usuario dice explícitamente que ya pagó, usa `confirmar_pago_suscripcion`; "
+        "esto crea un egreso y no debe hacerse por una intención futura o ambigua. Nunca se realizan cargos automáticos."
     )
 
 
@@ -107,6 +120,7 @@ async def ejecutar_agente_texto(
     chat_id: int,
     texto_usuario: str,
     llm_override: Any = None,
+    source_message_id: Optional[str] = None,
 ) -> Tuple[str, List[Dict[str, Any]]]:
     """
     Ejecuta un único agente LangChain + OpenAI con tool calling directo (1–2 llamadas máx.).
@@ -125,11 +139,16 @@ async def ejecutar_agente_texto(
     messages.append(HumanMessage(content=texto_usuario))
 
     token_chat = current_chat_id_var.set(chat_id)
+    token_source_message = current_source_message_id_var.set(source_message_id)
     drafts: List[Dict[str, Any]] = []
     token_drafts = created_drafts_var.set(drafts)
+    confirmation_action_state = [False]
+    token_confirmation_action = confirmation_action_requested_var.set(confirmation_action_state)
 
     final_text = ""
     try:
+        direct_action_results: List[str] = []
+        executed_action_calls = set()
         for _ in range(5):
             ai_msg: AIMessage = await llm_with_tools.ainvoke(messages)
             messages.append(ai_msg)
@@ -138,10 +157,27 @@ async def ejecutar_agente_texto(
                 final_text = ai_msg.content if isinstance(ai_msg.content, str) else str(ai_msg.content)
                 break
 
+            drafts_before = len(drafts)
             for tc in tool_calls:
                 name = tc.get("name", "")
                 args = tc.get("args", {}) or {}
                 call_id = tc.get("id", name)
+                if name in {
+                    "proponer_transaccion",
+                    "proponer_suscripcion",
+                    "confirmar_pago_suscripcion",
+                    "actualizar_estado_suscripcion",
+                }:
+                    action_key = json.dumps([name, args], ensure_ascii=False, sort_keys=True, default=str)
+                    if action_key in executed_action_calls:
+                        messages.append(
+                            ToolMessage(
+                                content="La misma acción ya se procesó en este mensaje y no se repitió.",
+                                tool_call_id=call_id,
+                            )
+                        )
+                        continue
+                    executed_action_calls.add(action_key)
                 tool_fn = TOOLS_BY_NAME.get(name)
                 if not tool_fn:
                     result_str = f"Herramienta desconocida: {name}"
@@ -153,11 +189,23 @@ async def ejecutar_agente_texto(
                         logger.error(f"Error ejecutando herramienta {name}: {exc}", exc_info=True)
                         result_str = f"Error en {name}: {exc}"
                 messages.append(ToolMessage(content=result_str, tool_call_id=call_id))
+                if name in {"confirmar_pago_suscripcion", "actualizar_estado_suscripcion"}:
+                    direct_action_results.append(result_str)
+
+            # Confirmation-required actions must not trigger another model/tool round.
+            if len(drafts) > drafts_before or confirmation_action_state[0]:
+                final_text = "Preparé una vista previa para confirmar." if drafts else ""
+                break
+            if direct_action_results:
+                final_text = "\n".join(direct_action_results)
+                break
         else:
             final_text = "No logré completar la consulta en el límite de pasos."
     finally:
         current_chat_id_var.reset(token_chat)
+        current_source_message_id_var.reset(token_source_message)
         created_drafts_var.reset(token_drafts)
+        confirmation_action_requested_var.reset(token_confirmation_action)
         total_ms = (time.perf_counter() - t0) * 1000
         logger.info(f"[PROFILING] Agente texto: total={total_ms:.0f}ms drafts={len(drafts)}")
 

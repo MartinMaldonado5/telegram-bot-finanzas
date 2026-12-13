@@ -1,17 +1,68 @@
 import base64
+from collections import defaultdict, deque
 import hashlib
 import hmac
 import json
 import secrets
 import time
-from typing import Optional
+from typing import Deque, Dict, Optional
 
 from fastapi import HTTPException, Request, WebSocket
 
-from config import settings
+from config import logger, settings
 
 SESSION_COOKIE_NAME = "finanzas_session"
 PBKDF2_ITERATIONS = 200_000
+LOGIN_RATE_LIMIT_ATTEMPTS = 5
+LOGIN_RATE_LIMIT_WINDOW_SECONDS = 60
+_SECRET_WARNING_LOGGED = False
+
+
+class LoginRateLimiter:
+    """Limitador en memoria por ventana deslizante para proteger /auth/login contra fuerza bruta."""
+
+    def __init__(self, max_attempts: int = LOGIN_RATE_LIMIT_ATTEMPTS, window_seconds: int = LOGIN_RATE_LIMIT_WINDOW_SECONDS) -> None:
+        self.max_attempts = max_attempts
+        self.window_seconds = window_seconds
+        self._failures: Dict[str, Deque[float]] = defaultdict(deque)
+
+    def _prune(self, key: str, now: float) -> Deque[float]:
+        bucket = self._failures[key]
+        cutoff = now - self.window_seconds
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if not bucket:
+            self._failures.pop(key, None)
+        return bucket
+
+    def is_blocked(self, keys: list[str]) -> int:
+        now = time.monotonic()
+        retry_after = 0
+        for key in keys:
+            bucket = self._prune(key, now)
+            if len(bucket) >= self.max_attempts:
+                remaining = int(self.window_seconds - (now - bucket[0])) + 1
+                retry_after = max(retry_after, max(1, remaining))
+        return retry_after
+
+    def record_failure(self, keys: list[str]) -> None:
+        now = time.monotonic()
+        for key in keys:
+            bucket = self._failures[key]
+            cutoff = now - self.window_seconds
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            bucket.append(now)
+
+    def reset(self, keys: list[str]) -> None:
+        for key in keys:
+            self._failures.pop(key, None)
+
+    def clear(self) -> None:
+        self._failures.clear()
+
+
+login_rate_limiter = LoginRateLimiter()
 
 
 def hash_password(password: str, salt_hex: Optional[str] = None) -> str:
@@ -48,8 +99,14 @@ def is_web_auth_enabled() -> bool:
 
 
 def _get_signing_key() -> bytes:
+    global _SECRET_WARNING_LOGGED
     raw = settings.web_auth_secret
     if not raw:
+        if is_web_auth_enabled() and not _SECRET_WARNING_LOGGED:
+            _SECRET_WARNING_LOGGED = True
+            logger.warning(
+                "WEB_AUTH_SECRET no está configurado; define un secreto aleatorio propio en .env para firmar sesiones web."
+            )
         raw = f"{settings.web_auth_username}:{settings.web_auth_password_hash}:{settings.telegram_bot_token}"
     return hashlib.sha256(raw.encode("utf-8")).digest()
 

@@ -10,11 +10,16 @@ from bot.agent import (
     guardar_mensaje_historial,
     transcribir_audio_openai,
 )
-from bot.tools import crear_borrador_transaccion
+from bot.tools import crear_borrador_transaccion, suppress_agent_reply_var
 from config import logger, settings
 from database import get_db, http_client
 from models import CATEGORIAS_PERMITIDAS
-from services.ledger import insertar_transaccion, obtener_resumen_general
+from services.ledger import insertar_transaccion_en_conexion, obtener_resumen_general
+from services.subscriptions import (
+    SubscriptionError,
+    insert_subscription,
+    marcar_suscripcion_pagada,
+)
 from services.vision import analizar_recibo_con_ia
 from services.ws_manager import ws_manager
 
@@ -36,6 +41,23 @@ async def enviar_accion_chat(chat_id: int, action: str = "typing") -> None:
         pass
 
 
+def _split_telegram_message(text: str, max_len: int = 4000) -> List[str]:
+    """Divide mensajes largos respetando el límite de 4096 caracteres de Telegram."""
+    if len(text) <= max_len:
+        return [text]
+    chunks: List[str] = []
+    remaining = text
+    while len(remaining) > max_len:
+        split_at = remaining.rfind("\n", 0, max_len)
+        if split_at <= 0:
+            split_at = max_len
+        chunks.append(remaining[:split_at].rstrip())
+        remaining = remaining[split_at:].lstrip("\n")
+    if remaining:
+        chunks.append(remaining)
+    return chunks
+
+
 async def enviar_mensaje_telegram(
     chat_id: int,
     text: str,
@@ -43,35 +65,42 @@ async def enviar_mensaje_telegram(
 ) -> Optional[Dict[str, Any]]:
     if not _telegram_configured():
         return None
-    payload: Dict[str, Any] = {
-        "chat_id": chat_id,
-        "text": text,
-        "parse_mode": "Markdown",
-    }
-    if reply_markup is not None:
-        payload["reply_markup"] = reply_markup
+    chunks = _split_telegram_message(text)
+    last_result: Optional[Dict[str, Any]] = None
+    for idx, chunk in enumerate(chunks):
+        payload: Dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": chunk,
+            "parse_mode": "Markdown",
+        }
+        if reply_markup is not None and idx == len(chunks) - 1:
+            payload["reply_markup"] = reply_markup
 
-    try:
-        res = await http_client.post(
-            f"{settings.telegram_api_url}/sendMessage",
-            json=payload,
-            timeout=15.0,
-        )
-        if res.status_code == 200:
-            return res.json().get("result")
-        # Fallback sin Markdown si Telegram rechaza algún carácter
-        payload.pop("parse_mode", None)
-        res2 = await http_client.post(
-            f"{settings.telegram_api_url}/sendMessage",
-            json=payload,
-            timeout=15.0,
-        )
-        if res2.status_code == 200:
-            return res2.json().get("result")
-        logger.error(f"Error sendMessage Telegram ({res2.status_code}): {res2.text}")
-    except Exception as exc:
-        logger.error(f"Excepción al enviar mensaje Telegram: {exc}")
-    return None
+        try:
+            res = await http_client.post(
+                f"{settings.telegram_api_url}/sendMessage",
+                json=payload,
+                timeout=15.0,
+            )
+            if res.status_code == 200:
+                last_result = res.json().get("result")
+                continue
+            # Fallback sin Markdown si Telegram rechaza algún carácter
+            payload.pop("parse_mode", None)
+            res2 = await http_client.post(
+                f"{settings.telegram_api_url}/sendMessage",
+                json=payload,
+                timeout=15.0,
+            )
+            if res2.status_code == 200:
+                last_result = res2.json().get("result")
+                continue
+            logger.error(f"Error sendMessage Telegram ({res2.status_code}): {res2.text}")
+            return None
+        except Exception as exc:
+            logger.error(f"Excepción al enviar mensaje Telegram: {exc}")
+            return None
+    return last_result
 
 
 async def editar_mensaje_telegram(
@@ -98,11 +127,13 @@ async def editar_mensaje_telegram(
         )
         if res.status_code != 200:
             payload.pop("parse_mode", None)
-            await http_client.post(
+            res2 = await http_client.post(
                 f"{settings.telegram_api_url}/editMessageText",
                 json=payload,
                 timeout=15.0,
             )
+            if res2.status_code != 200 and "message is not modified" not in res2.text.lower():
+                logger.warning(f"Error editMessageText Telegram ({res2.status_code}): {res2.text[:200]}")
     except Exception as exc:
         logger.error(f"Error editMessageText Telegram: {exc}")
 
@@ -246,6 +277,112 @@ async def actualizar_borrador_estado(draft_id: str, status: str) -> None:
         await db.commit()
 
 
+async def manejar_callback_suscripcion(
+    cb: Dict[str, Any], chat_id: int, message_id: Optional[int]
+) -> Dict[str, str]:
+    callback_id = cb["id"]
+    parts = (cb.get("data") or "").split(":")
+    action = parts[1] if len(parts) > 1 else ""
+
+    if len(parts) == 4 and parts[1] == "create" and parts[2] in {"confirm", "cancel"}:
+        draft_id = parts[3]
+        async with get_db() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            cur = await db.execute(
+                """
+                SELECT * FROM pending_actions
+                WHERE id = ? AND chat_id = ? AND action_type = 'subscription_create'
+                """,
+                (draft_id, chat_id),
+            )
+            draft = await cur.fetchone()
+            if not draft:
+                await db.rollback()
+                await responder_callback(callback_id, "Vista previa de suscripción no encontrada.")
+                return {"status": "not_found"}
+            if draft["status"] != "pending":
+                await db.rollback()
+                await responder_callback(callback_id, "Esta vista previa ya fue procesada.")
+                return {"status": "already_processed"}
+
+            if parts[2] == "cancel":
+                await db.execute(
+                    "UPDATE pending_actions SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
+                    (draft_id,),
+                )
+                await db.commit()
+                await responder_callback(callback_id, "Suscripción descartada.")
+                if message_id:
+                    await editar_mensaje_telegram(
+                        chat_id, message_id, "❌ *Registro de suscripción cancelado.*",
+                        reply_markup={"inline_keyboard": []},
+                    )
+                return {"status": "cancelled"}
+
+            try:
+                payload = json.loads(draft["payload_json"])
+                subscription = await insert_subscription(db, payload)
+                await db.execute(
+                    "UPDATE pending_actions SET status = 'confirmed' WHERE id = ? AND status = 'pending'",
+                    (draft_id,),
+                )
+                await db.commit()
+            except Exception as exc:
+                await db.rollback()
+                logger.error(f"Error confirmando suscripción {draft_id}: {exc}", exc_info=True)
+                await responder_callback(callback_id, "No pude guardar la suscripción.")
+                return {"status": "error"}
+
+        await ws_manager.broadcast("subscriptions_updated", subscription)
+        await responder_callback(callback_id, "Suscripción guardada.")
+        if message_id:
+            await editar_mensaje_telegram(
+                chat_id,
+                message_id,
+                f"✅ *Suscripción guardada*\n• {subscription['service_name']}\n"
+                f"• Próximo cobro: `{subscription['next_due']}`",
+                reply_markup={"inline_keyboard": []},
+            )
+        return {"status": "confirmed", "subscription_id": subscription["id"]}
+
+    if len(parts) == 4 and action == "paid":
+        subscription_id, cycle_due_date = parts[2], parts[3]
+        try:
+            result = await marcar_suscripcion_pagada(
+                subscription_id, cycle_due_date=cycle_due_date
+            )
+        except SubscriptionError as exc:
+            await responder_callback(callback_id, str(exc)[:180])
+            return {"status": "error"}
+
+        if result["status"] == "already_paid":
+            await responder_callback(callback_id, "Ese ciclo ya estaba registrado; no se duplicó el egreso.")
+            return {"status": "already_paid"}
+
+        await ws_manager.broadcast("transactions_updated", result["transaction"])
+        await ws_manager.broadcast("subscriptions_updated", result["subscription"])
+        transaction = result["transaction"]
+        await responder_callback(callback_id, "Pago y egreso registrados.")
+        if message_id:
+            await editar_mensaje_telegram(
+                chat_id,
+                message_id,
+                f"✅ *Pago registrado*\n• {result['subscription']['service_name']}: "
+                f"S/ {float(transaction['monto']):.2f}\n"
+                f"• Próxima fecha: `{result['subscription']['next_due']}`",
+                reply_markup={"inline_keyboard": []},
+            )
+        await guardar_mensaje_historial(
+            chat_id,
+            "assistant",
+            f"Pago suscripción {result['subscription']['service_name']}: S/ {float(transaction['monto']):.2f}",
+        )
+        return {"status": "paid", "transaction_id": transaction["id"]}
+
+    await responder_callback(callback_id)
+    return {"status": "ignored"}
+
+
 async def manejar_callback_query(cb: Dict[str, Any]) -> Dict[str, str]:
     """Procesa los botones inline de vista previa (confirmar, cancelar, cambiar tipo o categoría)."""
     cb_id = cb["id"]
@@ -254,7 +391,7 @@ async def manejar_callback_query(cb: Dict[str, Any]) -> Dict[str, str]:
     chat_id = message.get("chat", {}).get("id")
     message_id = message.get("message_id")
 
-    if not chat_id or not data.startswith("cb:"):
+    if not chat_id or not (data.startswith("cb:") or data.startswith("sub:")):
         await responder_callback(cb_id)
         return {"status": "ignored"}
 
@@ -263,34 +400,59 @@ async def manejar_callback_query(cb: Dict[str, Any]) -> Dict[str, str]:
         await responder_callback(cb_id, "No autorizado")
         return {"status": "unauthorized"}
 
+    if data.startswith("sub:"):
+        return await manejar_callback_suscripcion(cb, chat_id, message_id)
+
     parts = data.split(":", 3)
     action = parts[1] if len(parts) > 1 else ""
     draft_id = parts[2] if len(parts) > 2 else ""
 
-    draft = await obtener_borrador(draft_id)
-    if not draft:
-        await responder_callback(cb_id, "Vista previa no encontrada.")
-        return {"status": "not_found"}
-
-    if draft["status"] != "pending":
-        await responder_callback(cb_id, f"Ya procesado ({draft['status']}).")
-        return {"status": "already_processed"}
-
-    payload = json.loads(draft["payload_json"])
-
     if action == "confirm":
         t0 = time.perf_counter()
-        tx = await insertar_transaccion(
-            monto=float(payload["monto"]),
-            tipo=payload["tipo"],
-            categoria=payload["categoria"],
-            descripcion=payload.get("descripcion", ""),
-            fecha=payload.get("fecha"),
-            moneda_original=payload.get("moneda_original", "PEN"),
-            monto_original=payload.get("monto_original"),
-            media_hash=draft.get("media_hash"),
-        )
-        await actualizar_borrador_estado(draft_id, "confirmed")
+        async with get_db() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = await db.execute(
+                    "SELECT * FROM pending_actions WHERE id = ? AND chat_id = ? AND action_type = 'transaction'",
+                    (draft_id, chat_id),
+                )
+                draft = await cur.fetchone()
+                if not draft:
+                    await db.rollback()
+                    await responder_callback(cb_id, "Vista previa no encontrada.")
+                    return {"status": "not_found"}
+                if draft["status"] != "pending":
+                    await db.rollback()
+                    await responder_callback(cb_id, f"Ya procesado ({draft['status']}).")
+                    return {"status": "already_processed"}
+
+                payload = json.loads(draft["payload_json"])
+                tx = await insertar_transaccion_en_conexion(
+                    db,
+                    monto=float(payload["monto"]),
+                    tipo=payload["tipo"],
+                    categoria=payload["categoria"],
+                    descripcion=payload.get("descripcion", ""),
+                    fecha=payload.get("fecha"),
+                    moneda_original=payload.get("moneda_original", "PEN"),
+                    monto_original=payload.get("monto_original"),
+                    media_hash=draft["media_hash"],
+                )
+                cur_upd = await db.execute(
+                    "UPDATE pending_actions SET status = 'confirmed' WHERE id = ? AND status = 'pending'",
+                    (draft_id,),
+                )
+                if cur_upd.rowcount != 1:
+                    await db.rollback()
+                    await responder_callback(cb_id, "Esta vista previa ya fue procesada.")
+                    return {"status": "already_processed"}
+                await db.commit()
+            except Exception as exc:
+                await db.rollback()
+                logger.error(f"Error confirmando borrador {draft_id}: {exc}", exc_info=True)
+                await responder_callback(cb_id, "No pude guardar el movimiento.")
+                return {"status": "error"}
+
         t_db = time.perf_counter()
         await ws_manager.broadcast("transactions_updated", tx)
 
@@ -313,16 +475,65 @@ async def manejar_callback_query(cb: Dict[str, Any]) -> Dict[str, str]:
         return {"status": "confirmed", "transaction_id": tx["id"]}
 
     if action == "cancel":
-        await actualizar_borrador_estado(draft_id, "cancelled")
+        async with get_db() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = await db.execute(
+                    "SELECT status FROM pending_actions WHERE id = ? AND chat_id = ? AND action_type = 'transaction'",
+                    (draft_id, chat_id),
+                )
+                draft = await cur.fetchone()
+                if not draft:
+                    await db.rollback()
+                    await responder_callback(cb_id, "Vista previa no encontrada.")
+                    return {"status": "not_found"}
+                if draft["status"] != "pending":
+                    await db.rollback()
+                    await responder_callback(cb_id, f"Ya procesado ({draft['status']}).")
+                    return {"status": "already_processed"}
+                await db.execute(
+                    "UPDATE pending_actions SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
+                    (draft_id,),
+                )
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
         await responder_callback(cb_id, "Cancelado")
         if message_id:
             await editar_mensaje_telegram(chat_id, message_id, "❌ *Registro cancelado.*", reply_markup={"inline_keyboard": []})
         return {"status": "cancelled"}
 
     if action == "toggle":
-        payload["tipo"] = "ingreso" if payload["tipo"] == "egreso" else "egreso"
-        await actualizar_borrador_payload(draft_id, payload)
-        draft["payload_json"] = json.dumps(payload, ensure_ascii=False)
+        async with get_db() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = await db.execute(
+                    "SELECT * FROM pending_actions WHERE id = ? AND chat_id = ? AND action_type = 'transaction'",
+                    (draft_id, chat_id),
+                )
+                draft_row = await cur.fetchone()
+                if not draft_row:
+                    await db.rollback()
+                    await responder_callback(cb_id, "Vista previa no encontrada.")
+                    return {"status": "not_found"}
+                if draft_row["status"] != "pending":
+                    await db.rollback()
+                    await responder_callback(cb_id, f"Ya procesado ({draft_row['status']}).")
+                    return {"status": "already_processed"}
+                draft = dict(draft_row)
+                payload = json.loads(draft["payload_json"])
+                payload["tipo"] = "ingreso" if payload["tipo"] == "egreso" else "egreso"
+                payload_json = json.dumps(payload, ensure_ascii=False)
+                await db.execute(
+                    "UPDATE pending_actions SET payload_json = ? WHERE id = ? AND status = 'pending'",
+                    (payload_json, draft_id),
+                )
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+        draft["payload_json"] = payload_json
         await responder_callback(cb_id, f"Cambiado a {payload['tipo']}")
         if message_id:
             await editar_mensaje_telegram(
@@ -334,6 +545,13 @@ async def manejar_callback_query(cb: Dict[str, Any]) -> Dict[str, str]:
         return {"status": "toggled"}
 
     if action == "cats":
+        draft = await obtener_borrador(draft_id)
+        if not draft or draft["chat_id"] != chat_id:
+            await responder_callback(cb_id, "Vista previa no encontrada.")
+            return {"status": "not_found"}
+        if draft["status"] != "pending":
+            await responder_callback(cb_id, f"Ya procesado ({draft['status']}).")
+            return {"status": "already_processed"}
         await responder_callback(cb_id)
         if message_id:
             await editar_teclado_telegram(chat_id, message_id, construir_teclado_categorias(draft_id))
@@ -341,10 +559,36 @@ async def manejar_callback_query(cb: Dict[str, Any]) -> Dict[str, str]:
 
     if action == "setcat" and len(parts) == 4:
         nueva_cat = parts[3]
-        if nueva_cat in CATEGORIAS_PERMITIDAS:
-            payload["categoria"] = nueva_cat
-            await actualizar_borrador_payload(draft_id, payload)
-            draft["payload_json"] = json.dumps(payload, ensure_ascii=False)
+        async with get_db() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = await db.execute(
+                    "SELECT * FROM pending_actions WHERE id = ? AND chat_id = ? AND action_type = 'transaction'",
+                    (draft_id, chat_id),
+                )
+                draft_row = await cur.fetchone()
+                if not draft_row:
+                    await db.rollback()
+                    await responder_callback(cb_id, "Vista previa no encontrada.")
+                    return {"status": "not_found"}
+                if draft_row["status"] != "pending":
+                    await db.rollback()
+                    await responder_callback(cb_id, f"Ya procesado ({draft_row['status']}).")
+                    return {"status": "already_processed"}
+                draft = dict(draft_row)
+                payload = json.loads(draft["payload_json"])
+                if nueva_cat in CATEGORIAS_PERMITIDAS:
+                    payload["categoria"] = nueva_cat
+                    payload_json = json.dumps(payload, ensure_ascii=False)
+                    await db.execute(
+                        "UPDATE pending_actions SET payload_json = ? WHERE id = ? AND status = 'pending'",
+                        (payload_json, draft_id),
+                    )
+                    draft["payload_json"] = payload_json
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
         await responder_callback(cb_id, f"Categoría: {payload['categoria']}")
         if message_id:
             await editar_mensaje_telegram(
@@ -356,6 +600,14 @@ async def manejar_callback_query(cb: Dict[str, Any]) -> Dict[str, str]:
         return {"status": "cat_updated"}
 
     if action == "back":
+        draft = await obtener_borrador(draft_id)
+        if not draft or draft["chat_id"] != chat_id:
+            await responder_callback(cb_id, "Vista previa no encontrada.")
+            return {"status": "not_found"}
+        if draft["status"] != "pending":
+            await responder_callback(cb_id, f"Ya procesado ({draft['status']}).")
+            return {"status": "already_processed"}
+        payload = json.loads(draft["payload_json"])
         await responder_callback(cb_id)
         if message_id:
             await editar_teclado_telegram(
@@ -378,6 +630,45 @@ async def _enviar_preview_borrador(
     payload = draft["payload"]
     text = f"{prefix}{formatear_preview_borrador(draft)}"
     markup = construir_teclado_preview(draft["id"], payload["tipo"])
+    if status_msg_id:
+        await editar_mensaje_telegram(chat_id, status_msg_id, text, reply_markup=markup)
+    else:
+        await enviar_mensaje_telegram(chat_id, text, reply_markup=markup)
+
+
+def construir_teclado_preview_suscripcion(draft_id: str) -> Dict[str, Any]:
+    return {
+        "inline_keyboard": [[
+            {"text": "✅ Confirmar suscripción", "callback_data": f"sub:create:confirm:{draft_id}"},
+            {"text": "❌ Cancelar", "callback_data": f"sub:create:cancel:{draft_id}"},
+        ]]
+    }
+
+
+async def _enviar_preview_suscripcion(
+    chat_id: int, draft: Dict[str, Any], status_msg_id: Optional[int] = None
+) -> None:
+    payload = draft["payload"]
+    plan = f" ({payload['plan_name']})" if payload.get("plan_name") else ""
+    unit = {"week": "semana", "month": "mes", "year": "año"}.get(
+        payload["billing_unit"], payload["billing_unit"]
+    )
+    interval = int(payload["billing_interval"])
+    plural_unit = {"week": "semanas", "month": "meses", "year": "años"}.get(
+        payload["billing_unit"], unit
+    )
+    frequency = f"cada {interval} {plural_unit}" if interval != 1 else {
+        "week": "cada semana", "month": "cada mes", "year": "cada año"
+    }[payload["billing_unit"]]
+    text = (
+        "🧾 *Vista previa de suscripción*\n"
+        f"• Servicio: *{payload['service_name']}{plan}*\n"
+        f"• Importe: *{payload['currency']} {float(payload['amount']):.2f}* ({frequency})\n"
+        f"• Próximo cobro: `{payload['next_due']}`\n"
+        f"• Aviso: {int(payload['reminder_days_before'])} día/s antes\n\n"
+        "No se realizará ningún cargo automático. ¿La guardo?"
+    )
+    markup = construir_teclado_preview_suscripcion(draft["id"])
     if status_msg_id:
         await editar_mensaje_telegram(chat_id, status_msg_id, text, reply_markup=markup)
     else:
@@ -474,6 +765,7 @@ async def manejar_mensaje_telegram(msg: Dict[str, Any]) -> None:
                 extracted = await analizar_recibo_con_ia(photo_bytes, "image/jpeg", caption=caption)
                 ia_ms = (time.perf_counter() - t_ia) * 1000
                 t_db = time.perf_counter()
+                src_msg_id = str(msg.get("message_id")) if msg.get("message_id") is not None else None
                 draft = await crear_borrador_transaccion(
                     chat_id=chat_id,
                     monto=extracted["monto"],
@@ -485,7 +777,16 @@ async def manejar_mensaje_telegram(msg: Dict[str, Any]) -> None:
                     monto_original=extracted.get("monto_original"),
                     media_hash=extracted.get("media_hash"),
                     duplicate_warning=extracted.get("duplicate_warning", ""),
+                    source_message_id=src_msg_id,
+                    source_action_key=extracted.get("media_hash"),
                 )
+                if draft.get("already_exists"):
+                    if status_msg_id:
+                        await editar_mensaje_telegram(
+                            chat_id, status_msg_id, "ℹ️ Esta captura ya tiene una vista previa; no se creó otra.",
+                            reply_markup={"inline_keyboard": []},
+                        )
+                    return
                 await guardar_mensaje_historial(chat_id, "user", f"[Captura] {caption}".strip())
                 db_ms = (time.perf_counter() - t_db) * 1000
                 t_send = time.perf_counter()
@@ -496,9 +797,15 @@ async def manejar_mensaje_telegram(msg: Dict[str, Any]) -> None:
                     f"[PROFILING] Captura ({len(photo_bytes)}B): descarga_tg={dl_ms:.0f}ms "
                     f"openai_vision={ia_ms:.0f}ms sqlite={db_ms:.0f}ms envio_tg={send_ms:.0f}ms total={total_ms:.0f}ms"
                 )
+            except ValueError as exc:
+                await _entregar_texto_o_error(chat_id, f"⚠️ {exc}", status_msg_id)
             except Exception as exc:
                 logger.error(f"Error analizando captura: {exc}", exc_info=True)
-                await _entregar_texto_o_error(chat_id, f"⚠️ No pude analizar la captura: {exc}", status_msg_id)
+                await _entregar_texto_o_error(
+                    chat_id,
+                    "⚠️ No pude analizar la captura. Intenta con otra imagen más clara.",
+                    status_msg_id,
+                )
             return
 
         # 2. Documento PDF
@@ -520,8 +827,14 @@ async def manejar_mensaje_telegram(msg: Dict[str, Any]) -> None:
                 return
             try:
                 t_ia = time.perf_counter()
-                extracted = await analizar_recibo_con_ia(pdf_bytes, "application/pdf", caption=(msg.get("caption") or "").strip())
+                extracted = await analizar_recibo_con_ia(
+                    pdf_bytes,
+                    "application/pdf",
+                    caption=(msg.get("caption") or "").strip(),
+                    filename=file_name,
+                )
                 ia_ms = (time.perf_counter() - t_ia) * 1000
+                src_msg_id = str(msg.get("message_id")) if msg.get("message_id") is not None else None
                 draft = await crear_borrador_transaccion(
                     chat_id=chat_id,
                     monto=extracted["monto"],
@@ -533,16 +846,31 @@ async def manejar_mensaje_telegram(msg: Dict[str, Any]) -> None:
                     monto_original=extracted.get("monto_original"),
                     media_hash=extracted.get("media_hash"),
                     duplicate_warning=extracted.get("duplicate_warning", ""),
+                    source_message_id=src_msg_id,
+                    source_action_key=extracted.get("media_hash"),
                 )
+                if draft.get("already_exists"):
+                    if status_msg_id:
+                        await editar_mensaje_telegram(
+                            chat_id, status_msg_id, "ℹ️ Este PDF ya tiene una vista previa; no se creó otra.",
+                            reply_markup={"inline_keyboard": []},
+                        )
+                    return
                 await guardar_mensaje_historial(chat_id, "user", f"[PDF: {file_name}]")
                 await _enviar_preview_borrador(chat_id, draft, status_msg_id=status_msg_id)
                 logger.info(
                     f"[PROFILING] PDF ({len(pdf_bytes)}B): descarga_tg={dl_ms:.0f}ms "
                     f"openai={ia_ms:.0f}ms total={(time.perf_counter() - t_msg_start) * 1000:.0f}ms"
                 )
+            except ValueError as exc:
+                await _entregar_texto_o_error(chat_id, f"⚠️ {exc}", status_msg_id)
             except Exception as exc:
                 logger.error(f"Error analizando PDF: {exc}", exc_info=True)
-                await _entregar_texto_o_error(chat_id, f"⚠️ No pude procesar el PDF: {exc}", status_msg_id)
+                await _entregar_texto_o_error(
+                    chat_id,
+                    "⚠️ No pude procesar el PDF. Verifica que no esté protegido ni dañado.",
+                    status_msg_id,
+                )
             return
 
         # 3. Nota de voz o texto
@@ -575,7 +903,11 @@ async def manejar_mensaje_telegram(msg: Dict[str, Any]) -> None:
                 prefix_voz = f'🎙️ *Entendí:* "{texto_usuario}"\n\n'
             except Exception as exc:
                 logger.error(f"Error transcribiendo audio: {exc}", exc_info=True)
-                await _entregar_texto_o_error(chat_id, f"⚠️ Error transcribiendo audio: {exc}", status_msg_id)
+                await _entregar_texto_o_error(
+                    chat_id,
+                    "⚠️ No pude transcribir la nota de voz en este momento. Intenta de nuevo.",
+                    status_msg_id,
+                )
                 return
         elif texto_usuario:
             status_res = await enviar_mensaje_telegram(chat_id, "💭 _Procesando..._")
@@ -585,22 +917,56 @@ async def manejar_mensaje_telegram(msg: Dict[str, Any]) -> None:
             await enviar_mensaje_telegram(chat_id, "Envíame un texto, nota de voz, foto/captura o PDF.")
             return
 
+        suppress_reply_state = [False]
+        suppress_token = suppress_agent_reply_var.set(suppress_reply_state)
+        suppress_duplicate_reply = False
         try:
             t_ia = time.perf_counter()
-            respuesta, drafts = await ejecutar_agente_texto(chat_id, texto_usuario)
+            respuesta, drafts = await ejecutar_agente_texto(
+                chat_id,
+                texto_usuario,
+                source_message_id=str(msg.get("message_id")) if msg.get("message_id") is not None else None,
+            )
+            suppress_duplicate_reply = suppress_reply_state[0]
             ia_ms = (time.perf_counter() - t_ia) * 1000
         except Exception as exc:
             logger.error(f"Error ejecutando agente LangChain/OpenAI: {exc}", exc_info=True)
-            await _entregar_texto_o_error(chat_id, f"⚠️ Error procesando tu mensaje: {exc}", status_msg_id)
+            await _entregar_texto_o_error(
+                chat_id,
+                "⚠️ Ocurrió un error al procesar tu mensaje. Intenta de nuevo en unos segundos.",
+                status_msg_id,
+            )
             return
+        finally:
+            suppress_agent_reply_var.reset(suppress_token)
 
         t_out = time.perf_counter()
+        if suppress_duplicate_reply and not drafts:
+            if status_msg_id:
+                await editar_mensaje_telegram(
+                    chat_id,
+                    status_msg_id,
+                    "ℹ️ Esta solicitud ya tiene una vista previa; no se creó otra.",
+                    reply_markup={"inline_keyboard": []},
+                )
+            logger.info("[IDEMPOTENCY] Repetición de solicitud de suscripción suprimida.")
+            return
         await guardar_mensaje_historial(chat_id, "user", texto_usuario)
         if drafts:
-            await _enviar_preview_borrador(chat_id, drafts[0], prefix=prefix_voz, status_msg_id=status_msg_id)
-            for extra in drafts[1:]:
-                await _enviar_preview_borrador(chat_id, extra)
-            await guardar_mensaje_historial(chat_id, "assistant", f"Vista previa enviada ({len(drafts)} movimiento/s).")
+            for index, draft in enumerate(drafts):
+                target_status_id = status_msg_id if index == 0 else None
+                if draft.get("kind") == "subscription":
+                    await _enviar_preview_suscripcion(chat_id, draft, status_msg_id=target_status_id)
+                else:
+                    await _enviar_preview_borrador(
+                        chat_id,
+                        draft,
+                        prefix=prefix_voz if index == 0 else "",
+                        status_msg_id=target_status_id,
+                    )
+            await guardar_mensaje_historial(
+                chat_id, "assistant", f"Vista previa enviada ({len(drafts)} acción/acciones)."
+            )
         else:
             final_msg = f"{prefix_voz}{respuesta or 'Listo.'}"
             await guardar_mensaje_historial(chat_id, "assistant", respuesta or "Listo.")
@@ -638,32 +1004,53 @@ async def run_telegram_polling(stop_event: asyncio.Event) -> None:
 
         logger.info("Telegram Long Polling iniciado.")
         offset = 0
-        while not stop_event.is_set():
-            try:
-                res = await polling_client.get(
-                    f"{settings.telegram_api_url}/getUpdates",
-                    params={
-                        "offset": offset,
-                        "timeout": 25,
-                        "allowed_updates": json.dumps(["message", "callback_query"]),
-                    },
-                )
-                if res.status_code != 200:
-                    logger.warning(f"Telegram getUpdates HTTP {res.status_code}: {res.text[:200]}")
-                    await asyncio.sleep(3)
-                    continue
+        active_tasks: set[asyncio.Task[Any]] = set()
 
-                updates = res.json().get("result", [])
-                for upd in updates:
-                    offset = max(offset, upd["update_id"] + 1)
-                    if "callback_query" in upd:
-                        asyncio.create_task(manejar_callback_query(upd["callback_query"]))
-                    elif "message" in upd:
-                        asyncio.create_task(manejar_mensaje_telegram(upd["message"]))
-            except asyncio.CancelledError:
-                break
-            except Exception as exc:
-                logger.error(f"Error en polling de Telegram: {exc}")
-                await asyncio.sleep(3)
+        def _spawn_handler(coro: Any) -> None:
+            task = asyncio.create_task(coro)
+            active_tasks.add(task)
+
+            def _on_done(done_task: asyncio.Task[Any]) -> None:
+                active_tasks.discard(done_task)
+                if not done_task.cancelled():
+                    exc = done_task.exception()
+                    if exc is not None:
+                        logger.error(f"Error no controlado en handler de Telegram: {exc}", exc_info=exc)
+
+            task.add_done_callback(_on_done)
+
+        try:
+            while not stop_event.is_set():
+                try:
+                    res = await polling_client.get(
+                        f"{settings.telegram_api_url}/getUpdates",
+                        params={
+                            "offset": offset,
+                            "timeout": 25,
+                            "allowed_updates": json.dumps(["message", "callback_query"]),
+                        },
+                    )
+                    if res.status_code != 200:
+                        logger.warning(f"Telegram getUpdates HTTP {res.status_code}: {res.text[:200]}")
+                        await asyncio.sleep(3)
+                        continue
+
+                    updates = res.json().get("result", [])
+                    for upd in updates:
+                        offset = max(offset, upd["update_id"] + 1)
+                        if "callback_query" in upd:
+                            _spawn_handler(manejar_callback_query(upd["callback_query"]))
+                        elif "message" in upd:
+                            _spawn_handler(manejar_mensaje_telegram(upd["message"]))
+                except asyncio.CancelledError:
+                    break
+                except Exception as exc:
+                    logger.error(f"Error en polling de Telegram: {exc}")
+                    await asyncio.sleep(3)
+        finally:
+            if active_tasks:
+                for task in list(active_tasks):
+                    task.cancel()
+                await asyncio.gather(*active_tasks, return_exceptions=True)
 
         logger.info("Telegram Long Polling detenido.")

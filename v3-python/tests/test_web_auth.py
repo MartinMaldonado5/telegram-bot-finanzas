@@ -40,6 +40,7 @@ def test_web_auth_enabled_protects_api_and_websocket(monkeypatch: pytest.MonkeyP
         # Endpoints protegidos devuelven 401 sin sesión
         assert client.get("/resumen").status_code == 401
         assert client.get("/transacciones").status_code == 401
+        assert client.get("/transacciones/eliminadas").status_code == 401
         assert client.get("/deudas").status_code == 401
         assert client.get("/recordatorios").status_code == 401
 

@@ -70,6 +70,7 @@ async def test_reminder_scheduler_notifies_once(monkeypatch: pytest.MonkeyPatch)
 
     async def fake_send(chat_id, text):
         sent.append((chat_id, text))
+        return {"message_id": len(sent)}
 
     count1 = await verificar_y_enviar_recordatorios(fake_send)
     assert count1 == 1
