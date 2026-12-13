@@ -2,8 +2,6 @@ package handlers_test
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,10 +14,9 @@ import (
 	"finanzas-bot/internal/db"
 	"finanzas-bot/internal/handlers"
 	"finanzas-bot/internal/services"
-	"golang.org/x/crypto/pbkdf2"
 )
 
-func setupTestServer(t *testing.T, withAuth bool) (*handlers.Server, func()) {
+func setupTestServer(t *testing.T) (*handlers.Server, func()) {
 	t.Helper()
 	tmp := t.TempDir()
 	tplDir := filepath.Join(tmp, "templates")
@@ -42,17 +39,12 @@ func setupTestServer(t *testing.T, withAuth bool) (*handlers.Server, func()) {
 	}
 
 	settings := config.Settings{
-		UserDisplayName: "Tester",
-		TemplatesDir:    tplDir,
-		StaticDir:       staticDir,
-		DBPath:          filepath.Join(tmp, "test.db"),
-	}
-	if withAuth {
-		salt := "salt123"
-		dk := pbkdf2.Key([]byte("SecretPass#123"), []byte(salt), 200000, 32, sha256.New)
-		settings.WebAuthUsername = "admin"
-		settings.WebAuthPasswordHash = "pbkdf2_sha256$" + salt + "$" + hex.EncodeToString(dk)
-		settings.WebAuthSecret = "test-cookie-secret"
+		UserDisplayName:     "Tester",
+		TemplatesDir:        tplDir,
+		StaticDir:           staticDir,
+		DBPath:              filepath.Join(tmp, "test.db"),
+		WebAuthSecret:       "test-cookie-secret",
+		AIDailyLimitPerUser: 25,
 	}
 
 	srv := &handlers.Server{
@@ -67,7 +59,7 @@ func setupTestServer(t *testing.T, withAuth bool) (*handlers.Server, func()) {
 }
 
 func TestStaticPWASecurityAndHealth(t *testing.T) {
-	srv, cleanup := setupTestServer(t, false)
+	srv, cleanup := setupTestServer(t)
 	defer cleanup()
 	router := srv.Routes()
 
@@ -99,7 +91,6 @@ func TestStaticPWASecurityAndHealth(t *testing.T) {
 		}
 	}
 
-	// Path traversal en /static/ debe rechazarse
 	reqTrav := httptest.NewRequest(http.MethodGet, "/static/../templates/index.html", nil)
 	recTrav := httptest.NewRecorder()
 	router.ServeHTTP(recTrav, reqTrav)
@@ -108,8 +99,8 @@ func TestStaticPWASecurityAndHealth(t *testing.T) {
 	}
 }
 
-func TestAuthCSRFAndTransactionLifecycle(t *testing.T) {
-	srv, cleanup := setupTestServer(t, true)
+func TestMultiUserRegistrationIsolationAndTelegramCode(t *testing.T) {
+	srv, cleanup := setupTestServer(t)
 	defer cleanup()
 	router := srv.Routes()
 
@@ -131,39 +122,66 @@ func TestAuthCSRFAndTransactionLifecycle(t *testing.T) {
 		t.Fatalf("esperaba 403 en Origin CSRF mismatch, obtuvo %d", recCSRF.Code)
 	}
 
-	// Login válido
-	loginBody, _ := json.Marshal(map[string]any{"username": "admin", "password": "SecretPass#123", "remember": true})
-	reqLogin := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
-	recLogin := httptest.NewRecorder()
-	router.ServeHTTP(recLogin, reqLogin)
-	if recLogin.Code != http.StatusOK {
-		t.Fatalf("login falló: %d %s", recLogin.Code, recLogin.Body.String())
+	// Registrar Usuario A
+	regA, _ := json.Marshal(map[string]any{"name": "Ana", "email": "ana@test.com", "password": "Password123!"})
+	recRegA := httptest.NewRecorder()
+	router.ServeHTTP(recRegA, httptest.NewRequest(http.MethodPost, "/auth/register", bytes.NewReader(regA)))
+	if recRegA.Code != http.StatusCreated {
+		t.Fatalf("registro A falló: %d %s", recRegA.Code, recRegA.Body.String())
 	}
-	cookies := recLogin.Result().Cookies()
-	if len(cookies) == 0 {
-		t.Fatalf("esperaba cookie de sesión")
+	cookieA := recRegA.Result().Cookies()[0]
+
+	// Registrar Usuario B
+	regB, _ := json.Marshal(map[string]any{"name": "Beto", "email": "beto@test.com", "password": "Password456!"})
+	recRegB := httptest.NewRecorder()
+	router.ServeHTTP(recRegB, httptest.NewRequest(http.MethodPost, "/auth/register", bytes.NewReader(regB)))
+	if recRegB.Code != http.StatusCreated {
+		t.Fatalf("registro B falló: %d %s", recRegB.Code, recRegB.Body.String())
+	}
+	cookieB := recRegB.Result().Cookies()[0]
+
+	// Usuario A crea transacción
+	reqTxA := httptest.NewRequest(http.MethodPost, "/transacciones", strings.NewReader(`{"monto":32.5,"tipo":"egreso","categoria":"Comida","descripcion":"Café Ana","fecha":"2026-04-05"}`))
+	reqTxA.AddCookie(cookieA)
+	recTxA := httptest.NewRecorder()
+	router.ServeHTTP(recTxA, reqTxA)
+	if recTxA.Code != http.StatusCreated {
+		t.Fatalf("crear tx A devolvió %d: %s", recTxA.Code, recTxA.Body.String())
+	}
+	var createdA map[string]any
+	_ = json.Unmarshal(recTxA.Body.Bytes(), &createdA)
+	txAID := createdA["id"].(string)
+
+	// Usuario B ve 0 transacciones y recibe 404 si intenta borrar la transacción de Ana
+	reqListB := httptest.NewRequest(http.MethodGet, "/transacciones", nil)
+	reqListB.AddCookie(cookieB)
+	recListB := httptest.NewRecorder()
+	router.ServeHTTP(recListB, reqListB)
+	var listB []map[string]any
+	_ = json.Unmarshal(recListB.Body.Bytes(), &listB)
+	if len(listB) != 0 {
+		t.Fatalf("Usuario B vio transacciones de Ana: %+v", listB)
 	}
 
-	// Crear transacción autenticado
-	reqTx := httptest.NewRequest(http.MethodPost, "/transacciones", strings.NewReader(`{"monto":32.5,"tipo":"egreso","categoria":"Comida","descripcion":"Café","fecha":"2026-04-05"}`))
-	reqTx.AddCookie(cookies[0])
-	recTx := httptest.NewRecorder()
-	router.ServeHTTP(recTx, reqTx)
-	if recTx.Code != http.StatusCreated {
-		t.Fatalf("crear tx devolvió %d: %s", recTx.Code, recTx.Body.String())
+	reqDelCross := httptest.NewRequest(http.MethodDelete, "/transacciones/"+txAID, nil)
+	reqDelCross.AddCookie(cookieB)
+	recDelCross := httptest.NewRecorder()
+	router.ServeHTTP(recDelCross, reqDelCross)
+	if recDelCross.Code != http.StatusNotFound {
+		t.Fatalf("esperaba 404 al intentar borrar tx ajena, obtuvo %d", recDelCross.Code)
 	}
 
-	// Resumen autenticado
-	reqSum := httptest.NewRequest(http.MethodGet, "/resumen", nil)
-	reqSum.AddCookie(cookies[0])
-	recSum := httptest.NewRecorder()
-	router.ServeHTTP(recSum, reqSum)
-	if recSum.Code != http.StatusOK {
-		t.Fatalf("resumen devolvió %d", recSum.Code)
+	// Generar código /vincular desde Usuario A
+	reqLink := httptest.NewRequest(http.MethodPost, "/auth/telegram/link-code", nil)
+	reqLink.AddCookie(cookieA)
+	recLink := httptest.NewRecorder()
+	router.ServeHTTP(recLink, reqLink)
+	if recLink.Code != http.StatusCreated {
+		t.Fatalf("link-code devolvió %d: %s", recLink.Code, recLink.Body.String())
 	}
-	var sum map[string]any
-	_ = json.Unmarshal(recSum.Body.Bytes(), &sum)
-	if sum["total_egresos"].(float64) != 32.5 {
-		t.Fatalf("total_egresos esperado 32.5, obtuvo %v", sum["total_egresos"])
+	var linkPayload map[string]any
+	_ = json.Unmarshal(recLink.Body.Bytes(), &linkPayload)
+	if !strings.HasPrefix(linkPayload["command"].(string), "/vincular MK-") {
+		t.Fatalf("comando inesperado: %+v", linkPayload)
 	}
 }

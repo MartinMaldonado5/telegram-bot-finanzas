@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -234,20 +233,21 @@ func descargarArchivoTelegram(s config.Settings, client *http.Client, fileID str
 	return io.ReadAll(dl.Body)
 }
 
-func verificarAutorizacionChat(s config.Settings, db *sql.DB, chatID int64) (bool, bool) {
-	if s.TelegramAllowedChatID != nil {
-		return chatID == *s.TelegramAllowedChatID, false
+func consumeTelegramAIQuota(s config.Settings, db *sql.DB, client *http.Client, userID string, chatID, statusMsgID int64) bool {
+	_, _, ok, err := services.ConsumeAIQuota(db, userID, s.AIDailyLimitPerUser)
+	if err != nil {
+		responderStatusOEnviar(s, client, chatID, statusMsgID, "⚠️ No pude verificar tu cuota diaria. Intenta de nuevo en un momento.", nil)
+		return false
 	}
-	var val string
-	err := db.QueryRow("SELECT value FROM app_settings WHERE key = 'allowed_chat_id'").Scan(&val)
-	if err == nil {
-		return val == fmt.Sprintf("%d", chatID), false
+	if !ok {
+		responderStatusOEnviar(
+			s, client, chatID, statusMsgID,
+			fmt.Sprintf("⏳ *Límite diario de IA alcanzado (%d/%d)*\nYa usaste todas tus consultas inteligentes por hoy. Puedes registrar movimientos manualmente desde tu panel web o volver mañana.", s.AIDailyLimitPerUser, s.AIDailyLimitPerUser),
+			nil,
+		)
+		return false
 	}
-	if errors.Is(err, sql.ErrNoRows) {
-		_, _ = db.Exec("INSERT INTO app_settings (key, value) VALUES ('allowed_chat_id', ?)", fmt.Sprintf("%d", chatID))
-		return true, true
-	}
-	return false, false
+	return true
 }
 
 func formatearPreviewBorrador(payload map[string]any, warn string) string {
@@ -315,8 +315,9 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 	if mf, ok := msg["message_id"].(float64); ok {
 		messageID = int64(mf)
 	}
-	if auth, _ := verificarAutorizacionChat(s, db, chatID); !auth {
-		responderCallback(s, client, cbID, "No autorizado")
+	user, authOK := services.GetUserByTelegramChatID(db, chatID)
+	if !authOK {
+		responderCallback(s, client, cbID, "Vincula tu cuenta web primero con /vincular CODIGO")
 		return
 	}
 
@@ -329,7 +330,7 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 				return
 			}
 			var payloadStr, status string
-			err = tx.QueryRow("SELECT payload_json, status FROM pending_actions WHERE id = ? AND chat_id = ? AND action_type = 'subscription_create'", draftID, chatID).Scan(&payloadStr, &status)
+			err = tx.QueryRow("SELECT payload_json, status FROM pending_actions WHERE id = ? AND user_id = ? AND chat_id = ? AND action_type = 'subscription_create'", draftID, user.ID, chatID).Scan(&payloadStr, &status)
 			if err != nil {
 				_ = tx.Rollback()
 				responderCallback(s, client, cbID, "Vista previa de suscripción no encontrada.")
@@ -341,7 +342,7 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 				return
 			}
 			if parts[2] == "cancel" {
-				_, _ = tx.Exec("UPDATE pending_actions SET status = 'cancelled' WHERE id = ? AND status = 'pending'", draftID)
+				_, _ = tx.Exec("UPDATE pending_actions SET status = 'cancelled' WHERE id = ? AND user_id = ? AND status = 'pending'", draftID, user.ID)
 				_ = tx.Commit()
 				responderCallback(s, client, cbID, "Suscripción descartada.")
 				if messageID > 0 {
@@ -357,15 +358,15 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 				responderCallback(s, client, cbID, "No pude guardar la suscripción.")
 				return
 			}
-			sub, err := services.InsertSubscriptionExec(tx, tx.QueryRow, prep)
+			sub, err := services.InsertSubscriptionExec(tx, tx.QueryRow, user.ID, prep)
 			if err != nil {
 				_ = tx.Rollback()
 				responderCallback(s, client, cbID, "No pude guardar la suscripción.")
 				return
 			}
-			_, _ = tx.Exec("UPDATE pending_actions SET status = 'confirmed' WHERE id = ? AND status = 'pending'", draftID)
+			_, _ = tx.Exec("UPDATE pending_actions SET status = 'confirmed' WHERE id = ? AND user_id = ? AND status = 'pending'", draftID, user.ID)
 			_ = tx.Commit()
-			ws.Broadcast("subscriptions_updated", sub)
+			ws.BroadcastToUser(user.ID, "subscriptions_updated", sub)
 			responderCallback(s, client, cbID, "Suscripción guardada.")
 			if messageID > 0 {
 				editarMensajeTelegram(s, client, chatID, messageID, fmt.Sprintf("✅ *Suscripción guardada*\n• %v\n• Próximo cobro: `%v`", sub["service_name"], sub["next_due"]), map[string]any{"inline_keyboard": []any{}})
@@ -374,7 +375,7 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 		}
 		if len(parts) == 4 && parts[1] == "paid" {
 			cycle := parts[3]
-			res, err := services.MarcarSuscripcionPagada(db, client, cache, parts[2], nil, nil, nil, &cycle, "")
+			res, err := services.MarcarSuscripcionPagada(db, client, cache, user.ID, parts[2], nil, nil, nil, &cycle, "")
 			if err != nil {
 				responderCallback(s, client, cbID, err.Error())
 				return
@@ -383,8 +384,8 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 				responderCallback(s, client, cbID, "Ese ciclo ya estaba registrado; no se duplicó el egreso.")
 				return
 			}
-			ws.Broadcast("transactions_updated", res["transaction"])
-			ws.Broadcast("subscriptions_updated", res["subscription"])
+			ws.BroadcastToUser(user.ID, "transactions_updated", res["transaction"])
+			ws.BroadcastToUser(user.ID, "subscriptions_updated", res["subscription"])
 			responderCallback(s, client, cbID, "Pago y egreso registrados.")
 			if messageID > 0 {
 				txObj := res["transaction"].(models.TransactionResponse)
@@ -409,7 +410,7 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 		}
 		var pStr, status string
 		var mh sql.NullString
-		err = txSQL.QueryRow("SELECT payload_json, media_hash, status FROM pending_actions WHERE id = ? AND chat_id = ? AND action_type = 'transaction'", draftID, chatID).Scan(&pStr, &mh, &status)
+		err = txSQL.QueryRow("SELECT payload_json, media_hash, status FROM pending_actions WHERE id = ? AND user_id = ? AND chat_id = ? AND action_type = 'transaction'", draftID, user.ID, chatID).Scan(&pStr, &mh, &status)
 		if err != nil {
 			_ = txSQL.Rollback()
 			responderCallback(s, client, cbID, "Vista previa no encontrada.")
@@ -436,21 +437,21 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 		if mh.Valid {
 			mhPtr = &mh.String
 		}
-		txCreated, err := services.InsertarTransaccionExec(txSQL, monto, tipo, cat, desc, fecha, monOrig, mOrigPtr, mhPtr)
+		txCreated, err := services.InsertarTransaccionExec(txSQL, user.ID, monto, tipo, cat, desc, fecha, monOrig, mOrigPtr, mhPtr)
 		if err != nil {
 			_ = txSQL.Rollback()
 			responderCallback(s, client, cbID, "No pude guardar el movimiento.")
 			return
 		}
-		resUpd, _ := txSQL.Exec("UPDATE pending_actions SET status = 'confirmed' WHERE id = ? AND status = 'pending'", draftID)
+		resUpd, _ := txSQL.Exec("UPDATE pending_actions SET status = 'confirmed' WHERE id = ? AND user_id = ? AND status = 'pending'", draftID, user.ID)
 		if n, _ := resUpd.RowsAffected(); n != 1 {
 			_ = txSQL.Rollback()
 			responderCallback(s, client, cbID, "Esta vista previa ya fue procesada.")
 			return
 		}
 		_ = txSQL.Commit()
-		ws.Broadcast("transactions_updated", txCreated)
-		resumen, _ := services.ObtenerResumenGeneral(db)
+		ws.BroadcastToUser(user.ID, "transactions_updated", txCreated)
+		resumen, _ := services.ObtenerResumenGeneral(db, user.ID)
 		emoji := "💸"
 		if txCreated.Tipo == "ingreso" {
 			emoji = "💰"
@@ -464,16 +465,16 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 		if messageID > 0 {
 			editarMensajeTelegram(s, client, chatID, messageID, txt, map[string]any{"inline_keyboard": []any{}})
 		}
-		GuardarMensajeHistorial(db, chatID, "assistant", fmt.Sprintf("Confirmado %s S/ %.2f (%s)", txCreated.Tipo, txCreated.Monto, txCreated.Categoria))
+		GuardarMensajeHistorial(db, user.ID, chatID, "assistant", fmt.Sprintf("Confirmado %s S/ %.2f (%s)", txCreated.Tipo, txCreated.Monto, txCreated.Categoria))
 	case "cancel":
-		_, _ = db.Exec("UPDATE pending_actions SET status = 'cancelled' WHERE id = ? AND chat_id = ? AND status = 'pending'", draftID, chatID)
+		_, _ = db.Exec("UPDATE pending_actions SET status = 'cancelled' WHERE id = ? AND user_id = ? AND chat_id = ? AND status = 'pending'", draftID, user.ID, chatID)
 		responderCallback(s, client, cbID, "Cancelado")
 		if messageID > 0 {
 			editarMensajeTelegram(s, client, chatID, messageID, "❌ *Registro cancelado.*", map[string]any{"inline_keyboard": []any{}})
 		}
 	case "toggle", "setcat":
 		var pStr, warn, status string
-		if err := db.QueryRow("SELECT payload_json, duplicate_warning, status FROM pending_actions WHERE id = ? AND chat_id = ? AND action_type = 'transaction'", draftID, chatID).Scan(&pStr, &warn, &status); err != nil || status != "pending" {
+		if err := db.QueryRow("SELECT payload_json, duplicate_warning, status FROM pending_actions WHERE id = ? AND user_id = ? AND chat_id = ? AND action_type = 'transaction'", draftID, user.ID, chatID).Scan(&pStr, &warn, &status); err != nil || status != "pending" {
 			return
 		}
 		var payload map[string]any
@@ -493,7 +494,7 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 			}
 		}
 		b, _ := json.Marshal(payload)
-		_, _ = db.Exec("UPDATE pending_actions SET payload_json = ? WHERE id = ? AND status = 'pending'", string(b), draftID)
+		_, _ = db.Exec("UPDATE pending_actions SET payload_json = ? WHERE id = ? AND user_id = ? AND status = 'pending'", string(b), draftID, user.ID)
 		tipoNow, _ := payload["tipo"].(string)
 		cbTxt := "Cambiado a " + tipoNow
 		if action == "setcat" {
@@ -505,7 +506,7 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 		}
 	case "cats", "back":
 		var pStr, status string
-		if err := db.QueryRow("SELECT payload_json, status FROM pending_actions WHERE id = ? AND chat_id = ?", draftID, chatID).Scan(&pStr, &status); err != nil || status != "pending" {
+		if err := db.QueryRow("SELECT payload_json, status FROM pending_actions WHERE id = ? AND user_id = ? AND chat_id = ?", draftID, user.ID, chatID).Scan(&pStr, &status); err != nil || status != "pending" {
 			return
 		}
 		var payload map[string]any
@@ -531,29 +532,91 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 		return
 	}
 	chatID := int64(chatFloat)
-	auth, recien := verificarAutorizacionChat(s, db, chatID)
-	if !auth {
-		EnviarMensajeTelegram(s, client, chatID, "⛔ Este bot funciona en modo personal local y ya está vinculado a otra cuenta.", nil)
-		return
-	}
-	if recien {
-		EnviarMensajeTelegram(s, client, chatID, fmt.Sprintf("🔓 *Chat autorizado en modo local*\nTu `chat_id` es `%d`.", chatID), nil)
-	}
 
 	rawText, _ := msg["text"].(string)
 	rawText = strings.TrimSpace(rawText)
 	_, hasPhoto := msg["photo"]
 	_, hasDoc := msg["document"]
 	_, hasVoice := msg["voice"]
+
+	user, linked := services.GetUserByTelegramChatID(db, chatID)
+
+	if rawText != "" && !hasPhoto && !hasDoc && !hasVoice {
+		fields := strings.Fields(rawText)
+		cmd := strings.ToLower(fields[0])
+		if strings.HasPrefix(cmd, "/vincular") {
+			codeArg := ""
+			if len(fields) > 1 {
+				codeArg = strings.Join(fields[1:], "")
+			}
+			if codeArg == "" {
+				EnviarMensajeTelegram(s, client, chatID, "🔗 Escribe tu código después del comando, por ejemplo:\n`/vincular MK-AB12CD`\n\nPuedes generarlo en la pestaña *Asistente* dentro de tu panel web.", nil)
+				return
+			}
+			linkedUser, err := services.RedeemTelegramLinkCode(db, codeArg, chatID)
+			if err != nil {
+				EnviarMensajeTelegram(s, client, chatID, "⚠️ "+err.Error(), nil)
+				return
+			}
+			ws.BroadcastToUser(linkedUser.ID, "account_updated", map[string]any{"telegram_linked": true})
+			EnviarMensajeTelegram(
+				s, client, chatID,
+				fmt.Sprintf("✅ *¡Cuenta vinculada con @MistikitoBot!*\n\nHola *%s* (`%s`). Todo lo que envíes por aquí irá directo a tu panel privado.\n\n• Envía texto, audio o capturas Yape/Plin/PDF.\n• Comandos: `/balance`, `/cuota`, `/desvincular`", linkedUser.DisplayName, linkedUser.Email),
+				nil,
+			)
+			return
+		}
+
+		if cmd == "/start" || cmd == "/ayuda" || cmd == "/help" {
+			if !linked {
+				EnviarMensajeTelegram(
+					s, client, chatID,
+					"👋 *¡Bienvenido a @MistikitoBot!*\n\nPara empezar a registrar tus finanzas privadas:\n1. Crea tu cuenta o inicia sesión en el panel web.\n2. Entra a *Asistente* → toca *Generar código*.\n3. Envíame `/vincular TU_CODIGO` aquí mismo.",
+					nil,
+				)
+				return
+			}
+			EnviarMensajeTelegram(
+				s, client, chatID,
+				fmt.Sprintf("👋 *Hola %s · @MistikitoBot (Go + SQLite)*\n\n• Mándame una *captura* o *PDF* y te mostraré una vista previa con botones antes de guardar.\n• Escríbeme o mándame un audio, ej. _'almuerzo 25 soles'_.\n• Comandos: `/balance`, `/cuota`, `/desvincular`", user.DisplayName),
+				nil,
+			)
+			return
+		}
+	}
+
+	if !linked {
+		EnviarMensajeTelegram(
+			s, client, chatID,
+			"🔐 Tu Telegram aún no está vinculado a ninguna cuenta.\n\nCrea tu cuenta en el panel web, genera tu código en *Asistente* y envíame `/vincular TU_CODIGO`.",
+			nil,
+		)
+		return
+	}
+
 	if rawText != "" && !hasPhoto && !hasDoc && !hasVoice {
 		cmd := strings.ToLower(strings.Fields(rawText)[0])
-		if cmd == "/start" || cmd == "/ayuda" || cmd == "/help" {
-			EnviarMensajeTelegram(s, client, chatID, "👋 *Bot de Finanzas Local (Go + SQLite)*\n\n• Mándame una *captura* o *PDF* y te mostraré una vista previa con botones antes de guardar.\n• Escríbeme o mándame un audio, ej. _'almuerzo 25 soles'_.\n• Atajo rápido: `/balance` para ver tu saldo al instante.", nil)
+		if cmd == "/desvincular" {
+			if uid, ok := services.UnlinkTelegramByChatID(db, chatID); ok {
+				ws.BroadcastToUser(uid, "account_updated", map[string]any{"telegram_linked": false})
+				EnviarMensajeTelegram(s, client, chatID, "🔓 Telegram desvinculado de tu cuenta correctamente. Para conectarlo de nuevo usa `/vincular CODIGO`.", nil)
+			}
+			return
+		}
+		if cmd == "/cuota" {
+			used, rem, err := services.GetAIQuotaStatus(db, user.ID, s.AIDailyLimitPerUser)
+			if err == nil {
+				if s.AIDailyLimitPerUser <= 0 {
+					EnviarMensajeTelegram(s, client, chatID, fmt.Sprintf("🤖 Consultas IA usadas hoy: *%d* (sin límite diario).", used), nil)
+				} else {
+					EnviarMensajeTelegram(s, client, chatID, fmt.Sprintf("🤖 *Cuota diaria de IA (%s)*\n• Usadas hoy: *%d / %d*\n• Restantes: *%d*", user.DisplayName, used, s.AIDailyLimitPerUser, rem), nil)
+				}
+			}
 			return
 		}
 		if cmd == "/balance" {
-			if r, err := services.ObtenerResumenGeneral(db); err == nil {
-				EnviarMensajeTelegram(s, client, chatID, fmt.Sprintf("💼 *Resumen actual*\n• Ingresos: *S/ %.2f*\n• Egresos: *S/ %.2f*\n• Balance Neto: *S/ %.2f*", r["total_ingresos"], r["total_egresos"], r["balance_neto"]), nil)
+			if r, err := services.ObtenerResumenGeneral(db, user.ID); err == nil {
+				EnviarMensajeTelegram(s, client, chatID, fmt.Sprintf("💼 *Resumen actual (%s)*\n• Ingresos: *S/ %.2f*\n• Egresos: *S/ %.2f*\n• Balance Neto: *S/ %.2f*", user.DisplayName, r["total_ingresos"], r["total_egresos"], r["balance_neto"]), nil)
 			}
 			return
 		}
@@ -572,6 +635,9 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 		stopTyping := iniciarTypingLoop(s, client, chatID)
 		defer stopTyping()
 		statusMsgID, _ := EnviarMensajeTelegramMsgID(s, client, chatID, "📸 _Analizando captura..._", nil)
+		if !consumeTelegramAIQuota(s, db, client, user.ID, chatID, statusMsgID) {
+			return
+		}
 
 		pick := photos[len(photos)-1].(map[string]any)
 		if len(photos) >= 2 {
@@ -583,7 +649,7 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			return
 		}
 		caption, _ := msg["caption"].(string)
-		ext, err := services.AnalizarReciboConIA(s, db, client, cache, bytesData, "image/jpeg", caption, "")
+		ext, err := services.AnalizarReciboConIA(s, db, client, cache, user.ID, bytesData, "image/jpeg", caption, "")
 		if err != nil {
 			responderStatusOEnviar(s, client, chatID, statusMsgID, "⚠️ No pude analizar la captura. Intenta con otra imagen más clara.", nil)
 			return
@@ -593,7 +659,7 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			mOrig = &f
 		}
 		draft, err := CrearBorradorTransaccion(
-			db, chatID, ext["monto"].(float64), ext["tipo"].(string), ext["categoria"].(string),
+			db, user.ID, chatID, ext["monto"].(float64), ext["tipo"].(string), ext["categoria"].(string),
 			ext["descripcion"].(string), ext["fecha"].(string), ext["moneda_original"].(string),
 			mOrig, ext["media_hash"].(string), ext["duplicate_warning"].(string), srcMsgID, ext["media_hash"].(string),
 		)
@@ -605,7 +671,7 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			responderStatusOEnviar(s, client, chatID, statusMsgID, "ℹ️ Esta captura ya tiene una vista previa activa o procesada.", nil)
 			return
 		}
-		GuardarMensajeHistorial(db, chatID, "user", strings.TrimSpace("[Captura] "+caption))
+		GuardarMensajeHistorial(db, user.ID, chatID, "user", strings.TrimSpace("[Captura] "+caption))
 		p := draft["payload"].(map[string]any)
 		responderStatusOEnviar(s, client, chatID, statusMsgID, formatearPreviewBorrador(p, fmt.Sprint(draft["duplicate_warning"])), construirTecladoPreview(fmt.Sprint(draft["id"]), fmt.Sprint(p["tipo"])))
 		return
@@ -625,6 +691,9 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 		stopTyping := iniciarTypingLoop(s, client, chatID)
 		defer stopTyping()
 		statusMsgID, _ := EnviarMensajeTelegramMsgID(s, client, chatID, "📄 _Analizando el documento PDF..._", nil)
+		if !consumeTelegramAIQuota(s, db, client, user.ID, chatID, statusMsgID) {
+			return
+		}
 
 		bytesData, err := descargarArchivoTelegram(s, client, fmt.Sprint(doc["file_id"]))
 		if err != nil {
@@ -632,7 +701,7 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			return
 		}
 		caption, _ := msg["caption"].(string)
-		ext, err := services.AnalizarReciboConIA(s, db, client, cache, bytesData, "application/pdf", caption, fname)
+		ext, err := services.AnalizarReciboConIA(s, db, client, cache, user.ID, bytesData, "application/pdf", caption, fname)
 		if err != nil {
 			responderStatusOEnviar(s, client, chatID, statusMsgID, "⚠️ No pude procesar el PDF.", nil)
 			return
@@ -642,7 +711,7 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			mOrig = &f
 		}
 		draft, err := CrearBorradorTransaccion(
-			db, chatID, ext["monto"].(float64), ext["tipo"].(string), ext["categoria"].(string),
+			db, user.ID, chatID, ext["monto"].(float64), ext["tipo"].(string), ext["categoria"].(string),
 			ext["descripcion"].(string), ext["fecha"].(string), ext["moneda_original"].(string),
 			mOrig, ext["media_hash"].(string), ext["duplicate_warning"].(string), srcMsgID, ext["media_hash"].(string),
 		)
@@ -654,7 +723,7 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			responderStatusOEnviar(s, client, chatID, statusMsgID, "ℹ️ Este documento ya tiene una vista previa activa o procesada.", nil)
 			return
 		}
-		GuardarMensajeHistorial(db, chatID, "user", fmt.Sprintf("[PDF: %s]", fname))
+		GuardarMensajeHistorial(db, user.ID, chatID, "user", fmt.Sprintf("[PDF: %s]", fname))
 		p := draft["payload"].(map[string]any)
 		responderStatusOEnviar(s, client, chatID, statusMsgID, formatearPreviewBorrador(p, fmt.Sprint(draft["duplicate_warning"])), construirTecladoPreview(fmt.Sprint(draft["id"]), fmt.Sprint(p["tipo"])))
 		return
@@ -672,6 +741,9 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			}
 		}()
 		statusMsgID, _ = EnviarMensajeTelegramMsgID(s, client, chatID, "🎙️ _Escuchando nota de voz..._", nil)
+		if !consumeTelegramAIQuota(s, db, client, user.ID, chatID, statusMsgID) {
+			return
+		}
 
 		voice, _ := msg["voice"].(map[string]any)
 		audioBytes, err := descargarArchivoTelegram(s, client, fmt.Sprint(voice["file_id"]))
@@ -701,9 +773,12 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 		stopTyping = iniciarTypingLoop(s, client, chatID)
 		defer stopTyping()
 		statusMsgID, _ = EnviarMensajeTelegramMsgID(s, client, chatID, "💭 _Procesando..._", nil)
+		if !consumeTelegramAIQuota(s, db, client, user.ID, chatID, statusMsgID) {
+			return
+		}
 	}
 
-	reply, drafts, suppress, err := EjecutarAgenteTexto(s, db, client, cache, ws, chatID, texto, srcMsgID)
+	reply, drafts, suppress, err := EjecutarAgenteTexto(s, db, client, cache, ws, user, chatID, texto, srcMsgID)
 	if err != nil {
 		responderStatusOEnviar(s, client, chatID, statusMsgID, "⚠️ Ocurrió un error al procesar tu mensaje. Intenta de nuevo en unos segundos.", nil)
 		return
@@ -712,7 +787,7 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 		responderStatusOEnviar(s, client, chatID, statusMsgID, "ℹ️ Esta solicitud ya tiene una vista previa; no se creó otra.", nil)
 		return
 	}
-	GuardarMensajeHistorial(db, chatID, "user", texto)
+	GuardarMensajeHistorial(db, user.ID, chatID, "user", texto)
 	if len(drafts) > 0 {
 		for i, d := range drafts {
 			if d["kind"] == "subscription" {
@@ -740,13 +815,13 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 				}
 			}
 		}
-		GuardarMensajeHistorial(db, chatID, "assistant", fmt.Sprintf("Vista previa enviada (%d acción/acciones).", len(drafts)))
+		GuardarMensajeHistorial(db, user.ID, chatID, "assistant", fmt.Sprintf("Vista previa enviada (%d acción/acciones).", len(drafts)))
 		return
 	}
 	if reply == "" {
 		reply = "Listo."
 	}
-	GuardarMensajeHistorial(db, chatID, "assistant", reply)
+	GuardarMensajeHistorial(db, user.ID, chatID, "assistant", reply)
 	responderStatusOEnviar(s, client, chatID, statusMsgID, prefixVoz+reply, nil)
 }
 

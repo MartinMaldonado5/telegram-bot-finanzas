@@ -66,6 +66,7 @@ type Settings struct {
 	StaticDir               string
 	Host                    string
 	Port                    string
+	AIDailyLimitPerUser     int
 }
 
 func Load() Settings {
@@ -83,6 +84,13 @@ func Load() Settings {
 	dbPath := strings.TrimSpace(os.Getenv("FINANZAS_DB_PATH"))
 	if dbPath == "" {
 		dbPath = filepath.Join(cwd, "data", "finanzas.db")
+	}
+
+	aiLimit := 25
+	if rawLim := strings.TrimSpace(os.Getenv("AI_DAILY_LIMIT_PER_USER")); rawLim != "" {
+		if parsed, err := strconv.Atoi(rawLim); err == nil && parsed >= 0 {
+			aiLimit = parsed
+		}
 	}
 
 	return Settings{
@@ -103,6 +111,7 @@ func Load() Settings {
 		StaticDir:             envStr("STATIC_DIR", filepath.Join(cwd, "static")),
 		Host:                  envStr("HOST", "0.0.0.0"),
 		Port:                  envStr("PORT", "8001"),
+		AIDailyLimitPerUser:   aiLimit,
 	}
 }
 

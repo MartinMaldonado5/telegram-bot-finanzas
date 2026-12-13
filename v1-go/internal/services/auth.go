@@ -2,8 +2,10 @@ package services
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -87,12 +89,18 @@ func (l *LoginRateLimiter) Reset(keys []string) {
 	}
 }
 
-func IsWebAuthEnabled(s config.Settings) bool {
-	return s.WebAuthUsername != "" && s.WebAuthPasswordHash != ""
-}
-
 func ConstantTimeEq(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+func HashPassword(password string) (string, error) {
+	saltBytes := make([]byte, 16)
+	if _, err := rand.Read(saltBytes); err != nil {
+		return "", err
+	}
+	salt := hex.EncodeToString(saltBytes)
+	dk := pbkdf2.Key([]byte(password), []byte(salt), pbkdf2Iterations, 32, sha256.New)
+	return "pbkdf2_sha256$" + salt + "$" + hex.EncodeToString(dk), nil
 }
 
 func VerifyPassword(password, storedHash string) bool {
@@ -105,21 +113,26 @@ func VerifyPassword(password, storedHash string) bool {
 }
 
 func signingKey(s config.Settings) []byte {
-	raw := s.WebAuthSecret
+	raw := strings.TrimSpace(s.WebAuthSecret)
 	if raw == "" {
-		raw = s.WebAuthUsername + ":" + s.WebAuthPasswordHash + ":" + s.TelegramBotToken
+		raw = s.TelegramBotToken + "|" + s.DBPath + "|finanzas-multiusuario"
 	}
 	sum := sha256.Sum256([]byte(raw))
 	return sum[:]
 }
 
-type sessionPayload struct {
-	U   string `json:"u"`
-	Exp int64  `json:"exp"`
+type SessionClaims struct {
+	UserID string `json:"uid"`
+	Email  string `json:"email"`
+	Exp    int64  `json:"exp"`
 }
 
-func CreateSessionToken(s config.Settings, username string, ttlSeconds int64) string {
-	b, _ := json.Marshal(sessionPayload{U: username, Exp: time.Now().Unix() + ttlSeconds})
+func CreateSessionToken(s config.Settings, userID, email string, ttlSeconds int64) string {
+	b, _ := json.Marshal(SessionClaims{
+		UserID: userID,
+		Email:  email,
+		Exp:    time.Now().Unix() + ttlSeconds,
+	})
 	payloadB64 := base64.URLEncoding.EncodeToString(b)
 	mac := hmac.New(sha256.New, signingKey(s))
 	_, _ = mac.Write([]byte(payloadB64))
@@ -127,47 +140,52 @@ func CreateSessionToken(s config.Settings, username string, ttlSeconds int64) st
 	return payloadB64 + "." + sig
 }
 
-func VerifySessionToken(s config.Settings, token string) (string, bool) {
+func VerifySessionToken(s config.Settings, token string) (SessionClaims, bool) {
 	idx := strings.LastIndex(token, ".")
 	if idx <= 0 {
-		return "", false
+		return SessionClaims{}, false
 	}
 	payloadB64 := token[:idx]
 	sigHex := token[idx+1:]
 	sigBytes, err := hex.DecodeString(sigHex)
 	if err != nil {
-		return "", false
+		return SessionClaims{}, false
 	}
 	mac := hmac.New(sha256.New, signingKey(s))
 	_, _ = mac.Write([]byte(payloadB64))
 	expected := mac.Sum(nil)
 	if !hmac.Equal(sigBytes, expected) {
-		return "", false
+		return SessionClaims{}, false
 	}
 	decoded, err := base64.URLEncoding.DecodeString(payloadB64)
 	if err != nil {
 		decoded, err = base64.RawURLEncoding.DecodeString(strings.TrimRight(payloadB64, "="))
 		if err != nil {
-			return "", false
+			return SessionClaims{}, false
 		}
 	}
-	var p sessionPayload
-	if err := json.Unmarshal(decoded, &p); err != nil {
-		return "", false
+	var claims SessionClaims
+	if err := json.Unmarshal(decoded, &claims); err != nil {
+		return SessionClaims{}, false
 	}
-	if p.Exp < time.Now().Unix() || p.U != s.WebAuthUsername {
-		return "", false
+	if claims.Exp < time.Now().Unix() || strings.TrimSpace(claims.UserID) == "" {
+		return SessionClaims{}, false
 	}
-	return p.U, true
+	return claims, true
 }
 
-func CheckWebAuth(s config.Settings, r *http.Request) (string, bool) {
-	if !IsWebAuthEnabled(s) {
-		return s.UserDisplayName, true
-	}
+func CheckUserAuth(s config.Settings, db *sql.DB, r *http.Request) (UserRecord, bool) {
 	c, err := r.Cookie(SessionCookieName)
 	if err != nil {
-		return "", false
+		return UserRecord{}, false
 	}
-	return VerifySessionToken(s, c.Value)
+	claims, ok := VerifySessionToken(s, c.Value)
+	if !ok {
+		return UserRecord{}, false
+	}
+	u, err := GetUserByID(db, claims.UserID)
+	if err != nil {
+		return UserRecord{}, false
+	}
+	return u, true
 }

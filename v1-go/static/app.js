@@ -15,8 +15,14 @@ const UNIT_LABELS = {
 };
 
 const state = {
-  authEnabled: false,
+  authEnabled: true,
+  authMode: 'login',
   username: 'Usuario',
+  email: '',
+  telegramLinked: false,
+  aiLimit: 25,
+  aiUsed: 0,
+  aiRemaining: 25,
   monthScope: 'all',
   editTransactionId: null,
   editSubscriptionId: null,
@@ -148,6 +154,15 @@ function handleSessionExpired() {
     } catch {}
     state.ws = null;
   }
+  state.transactions = [];
+  state.deletedTransactions = [];
+  state.debts = [];
+  state.reminders = [];
+  state.subscriptions = [];
+  state.subscriptionSummary = null;
+  state.email = '';
+  state.telegramLinked = false;
+  if ($('tg-code-box')) $('tg-code-box').hidden = true;
   $('app-screen').hidden = true;
   $('login-screen').hidden = false;
   $('loading-overlay').classList.add('is-hidden');
@@ -200,6 +215,43 @@ function switchSection(sectionId) {
   }
 }
 
+function applySessionData(data) {
+  state.authEnabled = Boolean(data.auth_enabled ?? true);
+  state.username = data.display_name || data.username || 'Usuario';
+  state.email = data.email || '';
+  state.telegramLinked = Boolean(data.telegram_linked);
+  state.aiLimit = Number(data.ai_limit ?? 25);
+  state.aiUsed = Number(data.ai_used ?? 0);
+  state.aiRemaining = Number(data.ai_remaining ?? 25);
+
+  $('sidebar-user-label').textContent = state.email ? `${state.username} · ${state.email}` : `${state.username} · Go`;
+
+  const pill = $('tg-link-status-pill');
+  if (pill) {
+    pill.textContent = state.telegramLinked ? 'Vinculado' : 'Sin vincular';
+    pill.className = `pill-badge ${state.telegramLinked ? 'active' : 'paused'}`;
+  }
+  if ($('tg-unlinked-pane')) $('tg-unlinked-pane').hidden = state.telegramLinked;
+  if ($('tg-linked-pane')) $('tg-linked-pane').hidden = !state.telegramLinked;
+  if ($('tg-linked-desc') && state.email) {
+    $('tg-linked-desc').textContent = `Conectado (${state.email}): todo lo que envíes a @MistikitoBot va directo a tu panel privado.`;
+  }
+  if ($('ai-quota-pill')) {
+    $('ai-quota-pill').textContent = state.aiLimit > 0 ? `${state.aiUsed} / ${state.aiLimit}` : `${state.aiUsed} hoy (ilimitado)`;
+  }
+}
+
+async function refreshAuthProfile() {
+  try {
+    const resp = await fetch('/auth/me', { credentials: 'same-origin' });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (data.authenticated) {
+      applySessionData(data);
+    }
+  } catch {}
+}
+
 /* ===========================
    AUTHENTICATION
    =========================== */
@@ -207,9 +259,7 @@ async function checkAuthAndBoot() {
   try {
     const resp = await fetch('/auth/me', { credentials: 'same-origin' });
     const data = await resp.json();
-    state.authEnabled = Boolean(data.auth_enabled);
-    state.username = data.username || 'Usuario';
-    $('sidebar-user-label').textContent = `${state.username} · Go`;
+    state.authEnabled = Boolean(data.auth_enabled ?? true);
 
     $('btn-web-logout-desktop').hidden = !state.authEnabled;
     $('btn-web-logout-mobile').hidden = !state.authEnabled;
@@ -218,9 +268,10 @@ async function checkAuthAndBoot() {
       $('app-screen').hidden = true;
       $('login-screen').hidden = false;
       $('loading-overlay').classList.add('is-hidden');
-      $('login-username').focus();
+      $('login-email').focus();
       return;
     }
+    applySessionData(data);
     await enterAuthenticatedApp();
   } catch {
     $('loading-overlay').classList.add('is-hidden');
@@ -286,7 +337,10 @@ function initWebSocket() {
   ws.onmessage = (event) => {
     try {
       const msg = JSON.parse(event.data);
-      if (
+      if (msg.event === 'account_updated') {
+        refreshAuthProfile();
+        showToast(msg.data?.telegram_linked ? '¡@MistikitoBot vinculado con éxito!' : 'Telegram desvinculado.', 'info');
+      } else if (
         msg.event === 'transactions_updated' ||
         msg.event === 'deleted_transactions_updated' ||
         msg.event === 'debts_updated' ||
@@ -1096,12 +1150,13 @@ async function uploadReceiptFile(file, isSheet = false) {
     }
     const res = await resp.json();
     const tx = res.transaccion || res;
-    if (res.advertencia_duplicado) {
-      showToast(res.advertencia_duplicado, 'warning');
+    const dupWarn = res.duplicate_warning || res.advertencia_duplicado;
+    if (dupWarn) {
+      showToast(dupWarn, 'warning');
     } else {
       showToast(`Registrado: ${tx.categoria || 'Movimiento'} (${fmtMoney(tx.monto, 'PEN')})`, 'success');
     }
-    await cargarDatos();
+    await Promise.all([cargarDatos(), refreshAuthProfile()]);
     if (isSheet) closeQuickSheet();
   } catch {
     showToast('Error subiendo comprobante.', 'error');
@@ -1228,7 +1283,18 @@ function setupEventHandlers() {
     }
   });
 
-  // Login Form
+  // Login / Register Mode Switch & Form
+  setupSegmented('auth-mode-seg', null, (mode) => {
+    state.authMode = mode === 'register' ? 'register' : 'login';
+    const isReg = state.authMode === 'register';
+    $('auth-name-group').hidden = !isReg;
+    $('login-name').required = isReg;
+    $('login-password-hint').hidden = !isReg;
+    $('login-password').autocomplete = isReg ? 'new-password' : 'current-password';
+    $('btn-web-login-label').textContent = isReg ? 'Crear cuenta' : 'Entrar al panel';
+    $('login-error').classList.remove('is-visible');
+  });
+
   $('btn-toggle-pass').addEventListener('click', () => {
     const inp = $('login-password');
     const isPass = inp.type === 'password';
@@ -1242,26 +1308,35 @@ function setupEventHandlers() {
     const btn = $('btn-web-login');
     errBox.classList.remove('is-visible');
     btn.disabled = true;
+    const isReg = state.authMode === 'register';
     try {
-      const resp = await fetch('/auth/login', {
+      const endpoint = isReg ? '/auth/register' : '/auth/login';
+      const bodyPayload = {
+        email: $('login-email').value.trim(),
+        password: $('login-password').value,
+        remember: $('login-remember').checked,
+      };
+      if (isReg) {
+        bodyPayload.name = $('login-name').value.trim();
+      }
+      const resp = await fetch(endpoint, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: $('login-username').value.trim(),
-          password: $('login-password').value,
-          remember: $('login-remember').checked,
-        }),
+        body: JSON.stringify(bodyPayload),
       });
       if (!resp.ok) {
-        $('login-error-text').textContent = await parseErrorDetail(resp, 'Usuario o contraseña incorrectos.');
+        $('login-error-text').textContent = await parseErrorDetail(resp, isReg ? 'No se pudo crear la cuenta.' : 'Correo o contraseña incorrectos.');
         errBox.classList.add('is-visible');
         return;
       }
       const data = await resp.json();
-      state.username = data.username || state.username;
-      $('sidebar-user-label').textContent = `${state.username} · Go`;
+      applySessionData(data);
+      $('tg-code-box').hidden = true;
       await enterAuthenticatedApp();
+      if (isReg) {
+        showToast('¡Cuenta creada! Vincula @MistikitoBot en la pestaña Asistente.', 'success');
+      }
     } catch {
       $('login-error-text').textContent = 'No se pudo conectar con el servidor.';
       errBox.classList.add('is-visible');
@@ -1276,6 +1351,44 @@ function setupEventHandlers() {
   };
   $('btn-web-logout-desktop').addEventListener('click', doLogout);
   $('btn-web-logout-mobile').addEventListener('click', doLogout);
+
+  // Telegram @MistikitoBot manual code linking
+  $('btn-tg-gen-code').addEventListener('click', async () => {
+    const btn = $('btn-tg-gen-code');
+    btn.disabled = true;
+    try {
+      const resp = await apiFetch('/auth/telegram/link-code', { method: 'POST' });
+      if (!resp.ok) {
+        showToast(await parseErrorDetail(resp, 'No se pudo generar el código.'), 'error');
+        return;
+      }
+      const data = await resp.json();
+      $('tg-link-command').textContent = data.command || `/vincular ${data.code}`;
+      $('tg-code-box').hidden = false;
+      showToast('Código generado. Envíalo a @MistikitoBot en Telegram.', 'success');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btn-tg-copy-cmd').addEventListener('click', async () => {
+    const cmdText = $('tg-link-command').textContent || '';
+    try {
+      await navigator.clipboard.writeText(cmdText);
+      showToast('Comando copiado al portapapeles.', 'success');
+    } catch {
+      showToast('Copia manualmente: ' + cmdText, 'info');
+    }
+  });
+
+  $('btn-tg-unlink').addEventListener('click', async () => {
+    const resp = await apiFetch('/auth/telegram/link', { method: 'DELETE' });
+    if (resp.ok) {
+      await refreshAuthProfile();
+      $('tg-code-box').hidden = true;
+      showToast('Telegram desvinculado.', 'info');
+    }
+  });
 
   // Main Transaction Form
   $('finance-form').addEventListener('submit', async (ev) => {

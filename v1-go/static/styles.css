@@ -1232,6 +1232,29 @@ textarea.form-control {
   line-height: 1.55;
 }
 
+.code-link-card {
+  padding: 0.95rem 1rem;
+  border-radius: 16px;
+  background: rgba(139, 92, 246, 0.08);
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  margin-bottom: 0.9rem;
+}
+
+.code-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.code-link-row code {
+  font-size: 1rem;
+  font-weight: 700;
+  color: #e9d5ff;
+  letter-spacing: 0.03em;
+}
+
 /* Subscriptions Item Card */
 .sub-card {
   flex-direction: column;

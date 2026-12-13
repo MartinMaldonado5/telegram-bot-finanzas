@@ -60,16 +60,16 @@ func NormalizarCategoria(categoria, tipo string) string {
 	return "Otros"
 }
 
-func BuscarDuplicadoMedia(db *sql.DB, mediaHash string) (map[string]any, error) {
-	if mediaHash == "" {
+func BuscarDuplicadoMedia(db *sql.DB, userID, mediaHash string) (map[string]any, error) {
+	if mediaHash == "" || userID == "" {
 		return nil, nil
 	}
 	var mh, desc, createdAt string
 	var txID, fecha sql.NullString
 	var monto sql.NullFloat64
 	err := db.QueryRow(
-		"SELECT media_hash, transaction_id, descripcion, monto, fecha, created_at FROM processed_media WHERE media_hash = ?",
-		mediaHash,
+		"SELECT media_hash, transaction_id, descripcion, monto, fecha, created_at FROM processed_media WHERE user_id = ? AND media_hash = ?",
+		userID, mediaHash,
 	).Scan(&mh, &txID, &desc, &monto, &fecha, &createdAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -87,12 +87,12 @@ func BuscarDuplicadoMedia(db *sql.DB, mediaHash string) (map[string]any, error) 
 	}, nil
 }
 
-func BuscarDuplicadoReciente(db *sql.DB, monto float64, tipo, fecha string) (map[string]any, error) {
+func BuscarDuplicadoReciente(db *sql.DB, userID string, monto float64, tipo, fecha string) (map[string]any, error) {
 	var id, t, cat, desc, f string
 	var m float64
 	err := db.QueryRow(
-		"SELECT id, monto, tipo, categoria, descripcion, fecha FROM transactions WHERE deleted_at IS NULL AND ABS(monto - ?) < 0.01 AND tipo = ? AND fecha = ? ORDER BY fecha_registro DESC LIMIT 1",
-		monto, strings.ToLower(tipo), fecha,
+		"SELECT id, monto, tipo, categoria, descripcion, fecha FROM transactions WHERE user_id = ? AND deleted_at IS NULL AND ABS(monto - ?) < 0.01 AND tipo = ? AND fecha = ? ORDER BY fecha_registro DESC LIMIT 1",
+		userID, monto, strings.ToLower(tipo), fecha,
 	).Scan(&id, &m, &t, &cat, &desc, &f)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -111,11 +111,15 @@ type sqlExecutor interface {
 
 func InsertarTransaccionExec(
 	exec sqlExecutor,
+	userID string,
 	monto float64,
 	tipo, categoria, descripcion, fecha, monedaOriginal string,
 	montoOriginal *float64,
 	mediaHash *string,
 ) (models.TransactionResponse, error) {
+	if strings.TrimSpace(userID) == "" {
+		return models.TransactionResponse{}, fmt.Errorf("Usuario requerido.")
+	}
 	tipoClean := strings.ToLower(strings.TrimSpace(tipo))
 	if tipoClean != "ingreso" && tipoClean != "egreso" {
 		return models.TransactionResponse{}, fmt.Errorf("El tipo debe ser 'ingreso' o 'egreso'.")
@@ -146,18 +150,18 @@ func InsertarTransaccionExec(
 	}
 
 	_, err := exec.Exec(
-		`INSERT INTO transactions (id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		txID, monto, tipoClean, catClean, descClean, fechaStr, fechaReg, monOrig, mOrig, mhArg,
+		`INSERT INTO transactions (id, user_id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		txID, userID, monto, tipoClean, catClean, descClean, fechaStr, fechaReg, monOrig, mOrig, mhArg,
 	)
 	if err != nil {
 		return models.TransactionResponse{}, err
 	}
 	if mediaHash != nil && *mediaHash != "" {
 		_, err = exec.Exec(
-			`INSERT OR REPLACE INTO processed_media (media_hash, transaction_id, descripcion, monto, fecha, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-			*mediaHash, txID, descClean, monto, fechaStr, fechaReg,
+			`INSERT OR REPLACE INTO processed_media (user_id, media_hash, transaction_id, descripcion, monto, fecha, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			userID, *mediaHash, txID, descClean, monto, fechaStr, fechaReg,
 		)
 		if err != nil {
 			return models.TransactionResponse{}, err
@@ -178,6 +182,7 @@ func InsertarTransaccionExec(
 
 func InsertarTransaccion(
 	db *sql.DB,
+	userID string,
 	monto float64,
 	tipo, categoria, descripcion, fecha, monedaOriginal string,
 	montoOriginal *float64,
@@ -187,7 +192,7 @@ func InsertarTransaccion(
 	if err != nil {
 		return models.TransactionResponse{}, err
 	}
-	res, err := InsertarTransaccionExec(tx, monto, tipo, categoria, descripcion, fecha, monedaOriginal, montoOriginal, mediaHash)
+	res, err := InsertarTransaccionExec(tx, userID, monto, tipo, categoria, descripcion, fecha, monedaOriginal, montoOriginal, mediaHash)
 	if err != nil {
 		_ = tx.Rollback()
 		return models.TransactionResponse{}, err
@@ -198,12 +203,13 @@ func InsertarTransaccion(
 	return res, nil
 }
 
-func ObtenerResumenGeneral(db *sql.DB) (map[string]any, error) {
+func ObtenerResumenGeneral(db *sql.DB, userID string) (map[string]any, error) {
 	var totalIngresos, totalEgresos float64
 	err := db.QueryRow(
 		`SELECT COALESCE(SUM(CASE WHEN tipo = 'ingreso' THEN monto ELSE 0 END), 0.0),
 		        COALESCE(SUM(CASE WHEN tipo = 'egreso' THEN monto ELSE 0 END), 0.0)
-		 FROM transactions WHERE deleted_at IS NULL`,
+		 FROM transactions WHERE user_id = ? AND deleted_at IS NULL`,
+		userID,
 	).Scan(&totalIngresos, &totalEgresos)
 	if err != nil {
 		return nil, err
@@ -214,7 +220,8 @@ func ObtenerResumenGeneral(db *sql.DB) (map[string]any, error) {
 		        COALESCE(SUM(CASE WHEN tipo = 'ingreso' THEN monto ELSE 0 END), 0.0),
 		        COALESCE(SUM(CASE WHEN tipo = 'egreso' THEN monto ELSE 0 END), 0.0),
 		        COUNT(*)
-		 FROM transactions WHERE deleted_at IS NULL GROUP BY categoria`,
+		 FROM transactions WHERE user_id = ? AND deleted_at IS NULL GROUP BY categoria`,
+		userID,
 	)
 	if err != nil {
 		return nil, err
@@ -239,12 +246,12 @@ func ObtenerResumenGeneral(db *sql.DB) (map[string]any, error) {
 	}, nil
 }
 
-func ListarTransaccionesDB(db *sql.DB, limit int) ([]models.TransactionResponse, error) {
+func ListarTransaccionesDB(db *sql.DB, userID string, limit int) ([]models.TransactionResponse, error) {
 	rows, err := db.Query(
 		`SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro
-		 FROM transactions WHERE deleted_at IS NULL
+		 FROM transactions WHERE user_id = ? AND deleted_at IS NULL
 		 ORDER BY fecha DESC, fecha_registro DESC LIMIT ?`,
-		limit,
+		userID, limit,
 	)
 	if err != nil {
 		return nil, err
@@ -263,13 +270,14 @@ func ListarTransaccionesDB(db *sql.DB, limit int) ([]models.TransactionResponse,
 
 func BuscarTransaccionesDB(
 	db *sql.DB,
+	userID string,
 	fechaInicio, fechaFin, categoria string,
 	montoMin, montoMax *float64,
 	tipo, textoBuscar string,
 	limit int,
 ) ([]models.TransactionResponse, error) {
-	clauses := []string{"deleted_at IS NULL"}
-	var args []any
+	clauses := []string{"user_id = ?", "deleted_at IS NULL"}
+	args := []any{userID}
 
 	if t := strings.TrimSpace(tipo); t != "" {
 		clauses = append(clauses, "LOWER(tipo) = LOWER(?)")
@@ -321,7 +329,7 @@ func BuscarTransaccionesDB(
 	return out, nil
 }
 
-func ArchivarTransaccion(db *sql.DB, txID string) (string, map[string]any, error) {
+func ArchivarTransaccion(db *sql.DB, userID, txID string) (string, map[string]any, error) {
 	deletedAt := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
 	tx, err := db.Begin()
 	if err != nil {
@@ -334,13 +342,13 @@ func ArchivarTransaccion(db *sql.DB, txID string) (string, map[string]any, error
 	var montoOrig sql.NullFloat64
 	var mediaHash sql.NullString
 	err = tx.QueryRow(
-		"SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash FROM transactions WHERE id = ? AND deleted_at IS NULL",
-		txID,
+		"SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash FROM transactions WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+		txID, userID,
 	).Scan(&id, &monto, &tipo, &cat, &desc, &fecha, &fechaReg, &monOrig, &montoOrig, &mediaHash)
 
 	if errors.Is(err, sql.ErrNoRows) {
 		var archID, archAt string
-		err2 := tx.QueryRow("SELECT id, deleted_at FROM deleted_transactions WHERE id = ?", txID).Scan(&archID, &archAt)
+		err2 := tx.QueryRow("SELECT id, deleted_at FROM deleted_transactions WHERE id = ? AND user_id = ?", txID, userID).Scan(&archID, &archAt)
 		if err2 == nil {
 			return "already_archived", map[string]any{"id": archID, "deleted_at": archAt}, nil
 		}
@@ -351,14 +359,14 @@ func ArchivarTransaccion(db *sql.DB, txID string) (string, map[string]any, error
 	}
 
 	_, err = tx.Exec(
-		`INSERT INTO deleted_transactions (id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash, deleted_at, deletion_reason)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'user')`,
-		id, monto, tipo, cat, desc, fecha, fechaReg, monOrig, montoOrig, mediaHash, deletedAt,
+		`INSERT INTO deleted_transactions (id, user_id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash, deleted_at, deletion_reason)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'user')`,
+		id, userID, monto, tipo, cat, desc, fecha, fechaReg, monOrig, montoOrig, mediaHash, deletedAt,
 	)
 	if err != nil {
 		return "", nil, err
 	}
-	_, err = tx.Exec("UPDATE transactions SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", deletedAt, txID)
+	_, err = tx.Exec("UPDATE transactions SET deleted_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL", deletedAt, txID, userID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -372,7 +380,7 @@ func ArchivarTransaccion(db *sql.DB, txID string) (string, map[string]any, error
 	}, nil
 }
 
-func ListarTransaccionesEliminadas(db *sql.DB, limit int) ([]map[string]any, error) {
+func ListarTransaccionesEliminadas(db *sql.DB, userID string, limit int) ([]map[string]any, error) {
 	if limit < 1 {
 		limit = 1
 	} else if limit > 500 {
@@ -380,8 +388,8 @@ func ListarTransaccionesEliminadas(db *sql.DB, limit int) ([]map[string]any, err
 	}
 	rows, err := db.Query(
 		`SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash, deleted_at, deletion_reason
-		 FROM deleted_transactions ORDER BY deleted_at DESC LIMIT ?`,
-		limit,
+		 FROM deleted_transactions WHERE user_id = ? ORDER BY deleted_at DESC LIMIT ?`,
+		userID, limit,
 	)
 	if err != nil {
 		return nil, err
@@ -413,7 +421,7 @@ func ListarTransaccionesEliminadas(db *sql.DB, limit int) ([]map[string]any, err
 	return out, nil
 }
 
-func RestaurarTransaccion(db *sql.DB, txID string) (models.TransactionResponse, error) {
+func RestaurarTransaccion(db *sql.DB, userID, txID string) (models.TransactionResponse, error) {
 	tx, err := db.Begin()
 	if err != nil {
 		return models.TransactionResponse{}, err
@@ -425,8 +433,8 @@ func RestaurarTransaccion(db *sql.DB, txID string) (models.TransactionResponse, 
 	var montoOrig sql.NullFloat64
 	var mediaHash sql.NullString
 	err = tx.QueryRow(
-		"SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash FROM deleted_transactions WHERE id = ?",
-		txID,
+		"SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash FROM deleted_transactions WHERE id = ? AND user_id = ?",
+		txID, userID,
 	).Scan(&id, &monto, &tipo, &cat, &desc, &fecha, &fechaReg, &monOrig, &montoOrig, &mediaHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return models.TransactionResponse{}, fmt.Errorf("%w: No se encontró la transacción en la papelera.", ErrNotFound)
@@ -436,20 +444,20 @@ func RestaurarTransaccion(db *sql.DB, txID string) (models.TransactionResponse, 
 	}
 
 	var existingID string
-	errExists := tx.QueryRow("SELECT id FROM transactions WHERE id = ?", txID).Scan(&existingID)
+	errExists := tx.QueryRow("SELECT id FROM transactions WHERE id = ? AND user_id = ?", txID, userID).Scan(&existingID)
 	if errExists == nil {
-		_, err = tx.Exec("UPDATE transactions SET deleted_at = NULL WHERE id = ?", txID)
+		_, err = tx.Exec("UPDATE transactions SET deleted_at = NULL WHERE id = ? AND user_id = ?", txID, userID)
 	} else {
 		_, err = tx.Exec(
-			`INSERT INTO transactions (id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash, deleted_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-			id, monto, tipo, cat, desc, fecha, fechaReg, monOrig, montoOrig, mediaHash,
+			`INSERT INTO transactions (id, user_id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash, deleted_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+			id, userID, monto, tipo, cat, desc, fecha, fechaReg, monOrig, montoOrig, mediaHash,
 		)
 	}
 	if err != nil {
 		return models.TransactionResponse{}, err
 	}
-	if _, err := tx.Exec("DELETE FROM deleted_transactions WHERE id = ?", txID); err != nil {
+	if _, err := tx.Exec("DELETE FROM deleted_transactions WHERE id = ? AND user_id = ?", txID, userID); err != nil {
 		return models.TransactionResponse{}, err
 	}
 	if err := tx.Commit(); err != nil {

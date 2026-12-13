@@ -38,13 +38,23 @@
                     <i class="fa-solid fa-wallet"></i>
                 </div>
                 <h1 id="login-heading">Finanzas Personal</h1>
-                <p>Acceso seguro · Motor Go + SQLite en tiempo real</p>
+                <p id="login-subtitle">Tu espacio privado · Go + @MistikitoBot</p>
+            </div>
+
+            <div class="segmented-control" id="auth-mode-seg" style="margin-bottom: 1.15rem;">
+                <button type="button" class="seg-btn active" data-mode="login">Iniciar sesión</button>
+                <button type="button" class="seg-btn" data-mode="register">Crear cuenta</button>
             </div>
 
             <form id="web-login-form" autocomplete="on">
+                <div class="form-group" id="auth-name-group" hidden>
+                    <label for="login-name">Nombre</label>
+                    <input type="text" class="form-control" id="login-name" name="name" maxlength="60" placeholder="Tu nombre" autocomplete="name">
+                </div>
+
                 <div class="form-group">
-                    <label for="login-username">Usuario</label>
-                    <input type="text" class="form-control" id="login-username" name="username" placeholder="Tu usuario" autocomplete="username" autocapitalize="none" required>
+                    <label for="login-email">Correo electrónico</label>
+                    <input type="email" class="form-control" id="login-email" name="email" inputmode="email" placeholder="tu@correo.com" autocomplete="email" autocapitalize="none" required>
                 </div>
 
                 <div class="form-group">
@@ -55,6 +65,7 @@
                             <i class="fa-regular fa-eye"></i>
                         </button>
                     </div>
+                    <p id="login-password-hint" class="helper-note" hidden>Mínimo 8 caracteres para proteger tu cuenta.</p>
                 </div>
 
                 <label class="checkbox-row" for="login-remember">
@@ -64,12 +75,12 @@
 
                 <div id="login-error" class="login-error-box" role="alert">
                     <i class="fa-solid fa-circle-exclamation"></i>
-                    <span id="login-error-text">Usuario o contraseña incorrectos.</span>
+                    <span id="login-error-text">Correo o contraseña incorrectos.</span>
                 </div>
 
                 <button type="submit" id="btn-web-login" class="btn">
                     <i class="fa-solid fa-lock-open"></i>
-                    <span>Entrar al panel</span>
+                    <span id="btn-web-login-label">Entrar al panel</span>
                 </button>
             </form>
         </section>
@@ -567,15 +578,42 @@
                     <div class="main-grid">
                         <div class="section-card">
                             <div class="section-card-head">
-                                <h2><i class="fa-brands fa-telegram" style="color:#32ade6;"></i> Bot de Telegram (Go 1.23)</h2>
+                                <h2><i class="fa-brands fa-telegram" style="color:#32ade6;"></i> @MistikitoBot (Telegram)</h2>
+                                <span id="tg-link-status-pill" class="pill-badge paused">Sin vincular</span>
                             </div>
-                            <p style="font-size:0.88rem; color:var(--text-muted); margin-bottom:1rem;">
-                                Motor escrito en <strong>Go nativo</strong> con SQLite WAL, WebSockets en vivo y Long Polling directo a Telegram.
-                            </p>
-                            <div class="info-list">
-                                <div><strong>Capturas y PDFs:</strong> envía una captura de Yape, Plin, banco o boleta y confirma el registro con un toque.</div>
-                                <div><strong>Texto y notas de voz:</strong> interpreta gastos, ingresos, deudas, suscripciones y consultas al instante.</div>
-                                <div><strong>Comandos útiles:</strong> <code>/start</code>, <code>/balance</code></div>
+
+                            <div id="tg-unlinked-pane">
+                                <p style="font-size:0.88rem; color:var(--text-muted); margin-bottom:0.9rem;">
+                                    Conecta tu cuenta privada con <strong>@MistikitoBot</strong> para registrar gastos por voz, texto o capturas de pago.
+                                </p>
+                                <button type="button" id="btn-tg-gen-code" class="btn" style="margin-bottom:0.9rem;">
+                                    <i class="fa-solid fa-link"></i> Generar código de vinculación
+                                </button>
+                                <div id="tg-code-box" class="code-link-card" hidden>
+                                    <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:0.35rem;">Envía este comando en @MistikitoBot:</div>
+                                    <div class="code-link-row">
+                                        <code id="tg-link-command" class="tabular">/vincular MK-000000</code>
+                                        <button type="button" id="btn-tg-copy-cmd" class="btn btn-secondary btn-sm">
+                                            <i class="fa-regular fa-copy"></i> Copiar
+                                        </button>
+                                    </div>
+                                    <p id="tg-code-expiry" class="helper-note" style="margin-top:0.45rem;">Válido por 10 minutos · un solo uso.</p>
+                                </div>
+                            </div>
+
+                            <div id="tg-linked-pane" hidden>
+                                <div class="info-list" style="margin-bottom:0.9rem;">
+                                    <div id="tg-linked-desc"><strong>Conectado:</strong> todo lo que envíes a <strong>@MistikitoBot</strong> se guarda en tu cuenta privada.</div>
+                                    <div><strong>Comandos disponibles:</strong> <code>/balance</code>, <code>/cuota</code>, <code>/desvincular</code></div>
+                                </div>
+                                <button type="button" id="btn-tg-unlink" class="btn btn-secondary btn-sm">
+                                    <i class="fa-solid fa-link-slash"></i> Desvincular Telegram
+                                </button>
+                            </div>
+
+                            <div class="divider-top" style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+                                <span style="font-size:0.82rem; color:var(--text-muted);">Consultas inteligentes de IA hoy</span>
+                                <span id="ai-quota-pill" class="pill-badge soon tabular">0 / 25</span>
                             </div>
                         </div>
 

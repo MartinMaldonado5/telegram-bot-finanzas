@@ -7,6 +7,7 @@ import (
 
 	"finanzas-bot/internal/bot"
 	"finanzas-bot/internal/db"
+	"finanzas-bot/internal/services"
 )
 
 func TestSplitTelegramMessage(t *testing.T) {
@@ -26,15 +27,20 @@ func TestSplitTelegramMessage(t *testing.T) {
 	}
 }
 
-func TestCrearBorradorTransaccionIdempotente(t *testing.T) {
+func TestCrearBorradorTransaccionIdempotentePorUsuario(t *testing.T) {
 	database, err := db.Init(filepath.Join(t.TempDir(), "bot.db"))
 	if err != nil {
 		t.Fatalf("db.Init: %v", err)
 	}
 	defer database.Close()
 
+	u, err := services.RegisterUser(database, "Lucía", "lucia@example.com", "ClaveSegura#2026")
+	if err != nil {
+		t.Fatalf("RegisterUser: %v", err)
+	}
+
 	key := bot.TransactionActionKey("egreso", 25.50, "Comida", "Almuerzo", "2026-04-05")
-	d1, err := bot.CrearBorradorTransaccion(database, 12345, 25.50, "egreso", "Comida", "Almuerzo", "2026-04-05", "PEN", nil, "", "", "msg-99", key)
+	d1, err := bot.CrearBorradorTransaccion(database, u.ID, 12345, 25.50, "egreso", "Comida", "Almuerzo", "2026-04-05", "PEN", nil, "", "", "msg-99", key)
 	if err != nil {
 		t.Fatalf("primer borrador: %v", err)
 	}
@@ -42,7 +48,7 @@ func TestCrearBorradorTransaccionIdempotente(t *testing.T) {
 		t.Fatalf("primer borrador no debería marcar already_exists")
 	}
 
-	d2, err := bot.CrearBorradorTransaccion(database, 12345, 25.50, "egreso", "Comida", "Almuerzo", "2026-04-05", "PEN", nil, "", "", "msg-99", key)
+	d2, err := bot.CrearBorradorTransaccion(database, u.ID, 12345, 25.50, "egreso", "Comida", "Almuerzo", "2026-04-05", "PEN", nil, "", "", "msg-99", key)
 	if err != nil {
 		t.Fatalf("segundo borrador: %v", err)
 	}

@@ -38,6 +38,7 @@ func TransactionActionKey(tipo string, monto float64, categoria, descripcion, fe
 
 func CrearBorradorTransaccion(
 	db *sql.DB,
+	userID string,
 	chatID int64,
 	monto float64,
 	tipo, categoria, descripcion, fecha, monedaOriginal string,
@@ -77,9 +78,9 @@ func CrearBorradorTransaccion(
 		err := tx.QueryRow(
 			`SELECT id, payload_json, media_hash, duplicate_warning, status
 			 FROM pending_actions
-			 WHERE chat_id = ? AND action_type = 'transaction'
+			 WHERE user_id = ? AND chat_id = ? AND action_type = 'transaction'
 			   AND source_message_id = ? AND source_action_key = ?`,
-			chatID, sourceMessageID, sourceActionKey,
+			userID, chatID, sourceMessageID, sourceActionKey,
 		).Scan(&eid, &payloadStr, &mh, &dupW, &status)
 		if err == nil {
 			_ = tx.Commit()
@@ -107,9 +108,9 @@ func CrearBorradorTransaccion(
 		akArg = sourceActionKey
 	}
 	_, err = tx.Exec(
-		`INSERT INTO pending_actions (id, chat_id, action_type, payload_json, media_hash, duplicate_warning, status, created_at, source_message_id, source_action_key)
-		 VALUES (?, ?, 'transaction', ?, ?, ?, 'pending', ?, ?, ?)`,
-		draftID, chatID, string(pBytes), mhArg, duplicateWarning, nowIso, smArg, akArg,
+		`INSERT INTO pending_actions (id, user_id, chat_id, action_type, payload_json, media_hash, duplicate_warning, status, created_at, source_message_id, source_action_key)
+		 VALUES (?, ?, ?, 'transaction', ?, ?, ?, 'pending', ?, ?, ?)`,
+		draftID, userID, chatID, string(pBytes), mhArg, duplicateWarning, nowIso, smArg, akArg,
 	)
 	if err != nil {
 		return nil, err
@@ -155,6 +156,8 @@ type ToolContext struct {
 	HTTPClient            *http.Client
 	CurrencyCache         *services.CurrencyCache
 	WsManager             *services.WsManager
+	UserID                string
+	UserDisplayName       string
 	ChatID                int64
 	SourceMessageID       string
 	Drafts                []map[string]any
@@ -177,9 +180,9 @@ func argFloat(args map[string]any, key float64Key) (float64, bool) {
 
 type float64Key string
 
-func findSubscriptionByService(db *sql.DB, serviceName string) (map[string]any, []map[string]any, error) {
+func findSubscriptionByService(db *sql.DB, userID, serviceName string) (map[string]any, []map[string]any, error) {
 	q := strings.ToLower(strings.TrimSpace(serviceName))
-	all, err := services.ListarSuscripciones(db)
+	all, err := services.ListarSuscripciones(db, userID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -239,12 +242,12 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 			descClean = strings.TrimSpace(fmt.Sprintf("%s [Equiv. a %s %.2f T.C. %.4f]", descClean, monedaClean, monto, tasa))
 		}
 		dupMsg := ""
-		if dup, _ := services.BuscarDuplicadoReciente(ctx.DB, montoPen, tipoClean, fechaStr); dup != nil {
+		if dup, _ := services.BuscarDuplicadoReciente(ctx.DB, ctx.UserID, montoPen, tipoClean, fechaStr); dup != nil {
 			dupMsg = fmt.Sprintf("Ya existe un %v el %v por S/ %.2f (%v).", dup["tipo"], dup["fecha"], dup["monto"], dup["descripcion"])
 		}
 		actKey := TransactionActionKey(tipoClean, montoPen, categoria, descClean, fechaStr)
 		draft, err := CrearBorradorTransaccion(
-			ctx.DB, ctx.ChatID, montoPen, tipoClean, categoria, descClean, fechaStr,
+			ctx.DB, ctx.UserID, ctx.ChatID, montoPen, tipoClean, categoria, descClean, fechaStr,
 			monedaClean, &monto, "", dupMsg, ctx.SourceMessageID, actKey,
 		)
 		if err != nil {
@@ -266,7 +269,7 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 		return string(b)
 
 	case "consultar_balance_actual":
-		res, err := services.ObtenerResumenGeneral(ctx.DB)
+		res, err := services.ObtenerResumenGeneral(ctx.DB, ctx.UserID)
 		if err != nil {
 			return fmt.Sprintf("Error: %v", err)
 		}
@@ -283,7 +286,7 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 		} else if limite > 25 {
 			limite = 25
 		}
-		rows, err := services.ListarTransaccionesDB(ctx.DB, limite)
+		rows, err := services.ListarTransaccionesDB(ctx.DB, ctx.UserID, limite)
 		if err != nil || len(rows) == 0 {
 			return "No tienes movimientos registrados todavía."
 		}
@@ -314,8 +317,8 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 		var f, c, d string
 		var m float64
 		err := ctx.DB.QueryRow(
-			fmt.Sprintf("SELECT fecha, categoria, monto, descripcion FROM transactions WHERE deleted_at IS NULL AND tipo = ? ORDER BY monto %s LIMIT 1", ordSQL),
-			tipo,
+			fmt.Sprintf("SELECT fecha, categoria, monto, descripcion FROM transactions WHERE user_id = ? AND deleted_at IS NULL AND tipo = ? ORDER BY monto %s LIMIT 1", ordSQL),
+			ctx.UserID, tipo,
 		).Scan(&f, &c, &m, &d)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Sprintf("No hay transacciones de tipo %s registradas.", tipo)
@@ -326,7 +329,7 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 		return fmt.Sprintf("El %s %s fue el %s en '%s' por S/ %.2f (%s).", tipo, orden, f, c, m, d)
 
 	case "obtener_resumen_por_categorias":
-		res, err := services.ObtenerResumenGeneral(ctx.DB)
+		res, err := services.ObtenerResumenGeneral(ctx.DB, ctx.UserID)
 		if err != nil {
 			return "No hay datos categorizados aún."
 		}
@@ -349,7 +352,7 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 			maxP = &v
 		}
 		rows, err := services.BuscarTransaccionesDB(
-			ctx.DB,
+			ctx.DB, ctx.UserID,
 			argStr(args, "fecha_inicio", ""), argStr(args, "fecha_fin", ""),
 			argStr(args, "categoria", ""), minP, maxP,
 			argStr(args, "tipo", ""), argStr(args, "texto_buscar", ""), 25,
@@ -387,8 +390,8 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 		desc := strings.TrimSpace(argStr(args, "descripcion", ""))
 		id := services.NewShortID(16)
 		now := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
-		_, _ = ctx.DB.Exec("INSERT INTO debts (id, persona, monto, tipo, descripcion, fecha_registro, activo) VALUES (?, ?, ?, ?, ?, ?, 1)", id, persona, monto, tipo, desc, now)
-		ctx.WsManager.Broadcast("debts_updated", map[string]any{"id": id})
+		_, _ = ctx.DB.Exec("INSERT INTO debts (id, user_id, persona, monto, tipo, descripcion, fecha_registro, activo) VALUES (?, ?, ?, ?, ?, ?, ?, 1)", id, ctx.UserID, persona, monto, tipo, desc, now)
+		ctx.WsManager.BroadcastToUser(ctx.UserID, "debts_updated", map[string]any{"id": id})
 		lbl := persona + " te debe"
 		if tipo == "debo" {
 			lbl = "Le debes a " + persona
@@ -399,7 +402,7 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 		return fmt.Sprintf("Deuda registrada: %s S/ %.2f (%s).", lbl, monto, desc)
 
 	case "listar_deudas":
-		rows, err := ctx.DB.Query("SELECT persona, monto, tipo, descripcion FROM debts WHERE activo = 1 ORDER BY fecha_registro DESC")
+		rows, err := ctx.DB.Query("SELECT persona, monto, tipo, descripcion FROM debts WHERE user_id = ? AND activo = 1 ORDER BY fecha_registro DESC", ctx.UserID)
 		if err != nil {
 			return "Error consultando deudas."
 		}
@@ -434,12 +437,12 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 		desc := strings.TrimSpace(argStr(args, "descripcion", ""))
 		id := services.NewShortID(16)
 		now := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
-		_, _ = ctx.DB.Exec("INSERT INTO reminders (id, titulo, fecha, descripcion, fecha_registro, activo, notificado) VALUES (?, ?, ?, ?, ?, 1, 0)", id, titulo, fecha, desc, now)
-		ctx.WsManager.Broadcast("reminders_updated", map[string]any{"id": id})
+		_, _ = ctx.DB.Exec("INSERT INTO reminders (id, user_id, titulo, fecha, descripcion, fecha_registro, activo, notificado) VALUES (?, ?, ?, ?, ?, ?, 1, 0)", id, ctx.UserID, titulo, fecha, desc, now)
+		ctx.WsManager.BroadcastToUser(ctx.UserID, "reminders_updated", map[string]any{"id": id})
 		return fmt.Sprintf("Recordatorio programado: '%s' para el %s.", titulo, fecha)
 
 	case "listar_recordatorios":
-		rows, err := ctx.DB.Query("SELECT titulo, fecha, descripcion FROM reminders WHERE activo = 1 ORDER BY fecha ASC")
+		rows, err := ctx.DB.Query("SELECT titulo, fecha, descripcion FROM reminders WHERE user_id = ? AND activo = 1 ORDER BY fecha ASC", ctx.UserID)
 		if err != nil {
 			return "Error consultando recordatorios."
 		}
@@ -476,11 +479,11 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 	case "guardar_dato_perfil":
 		k := strings.TrimSpace(argStr(args, "clave", ""))
 		v := strings.TrimSpace(argStr(args, "valor", ""))
-		_, _ = ctx.DB.Exec("INSERT OR REPLACE INTO user_profile (clave, valor, updated_at) VALUES (?, ?, ?)", k, v, config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00"))
+		_, _ = ctx.DB.Exec("INSERT OR REPLACE INTO user_profile (user_id, clave, valor, updated_at) VALUES (?, ?, ?, ?)", ctx.UserID, k, v, config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00"))
 		return fmt.Sprintf("Preferencia guardada: %s = %s", k, v)
 
 	case "obtener_datos_perfil":
-		rows, err := ctx.DB.Query("SELECT clave, valor FROM user_profile ORDER BY clave ASC")
+		rows, err := ctx.DB.Query("SELECT clave, valor FROM user_profile WHERE user_id = ? ORDER BY clave ASC", ctx.UserID)
 		if err != nil {
 			return "Error consultando perfil."
 		}
@@ -538,13 +541,13 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 		var draftID, exStatus string
 		if ctx.SourceMessageID != "" {
 			_ = tx.QueryRow(
-				"SELECT id, status FROM pending_actions WHERE chat_id = ? AND action_type = 'subscription_create' AND source_message_id = ? AND source_action_key = ?",
-				ctx.ChatID, ctx.SourceMessageID, actKey,
+				"SELECT id, status FROM pending_actions WHERE user_id = ? AND chat_id = ? AND action_type = 'subscription_create' AND source_message_id = ? AND source_action_key = ?",
+				ctx.UserID, ctx.ChatID, ctx.SourceMessageID, actKey,
 			).Scan(&draftID, &exStatus)
 		}
 		if draftID != "" {
 			if exStatus == "pending" {
-				_, _ = tx.Exec("UPDATE pending_actions SET payload_json = ? WHERE id = ? AND status = 'pending'", string(prepBytes), draftID)
+				_, _ = tx.Exec("UPDATE pending_actions SET payload_json = ? WHERE id = ? AND user_id = ? AND status = 'pending'", string(prepBytes), draftID, ctx.UserID)
 			}
 		} else {
 			draftID = services.NewShortID(12)
@@ -553,8 +556,8 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 				smArg = ctx.SourceMessageID
 			}
 			_, _ = tx.Exec(
-				"INSERT INTO pending_actions (id, chat_id, action_type, payload_json, status, created_at, source_message_id, source_action_key) VALUES (?, ?, 'subscription_create', ?, 'pending', ?, ?, ?)",
-				draftID, ctx.ChatID, string(prepBytes), now, smArg, actKey,
+				"INSERT INTO pending_actions (id, user_id, chat_id, action_type, payload_json, status, created_at, source_message_id, source_action_key) VALUES (?, ?, ?, 'subscription_create', ?, 'pending', ?, ?, ?)",
+				draftID, ctx.UserID, ctx.ChatID, string(prepBytes), now, smArg, actKey,
 			)
 		}
 		_ = tx.Commit()
@@ -581,7 +584,7 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 		return string(b)
 
 	case "consultar_suscripciones":
-		rows, err := services.ListarSuscripciones(ctx.DB)
+		rows, err := services.ListarSuscripciones(ctx.DB, ctx.UserID)
 		if err != nil || len(rows) == 0 {
 			return "Todavía no tienes suscripciones registradas."
 		}
@@ -606,7 +609,7 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 		return strings.Join(lines, "\n")
 
 	case "resumen_gasto_suscripciones":
-		s, err := services.ResumenSuscripciones(ctx.DB)
+		s, err := services.ResumenSuscripciones(ctx.DB, ctx.UserID)
 		if err != nil {
 			return fmt.Sprintf("Error: %v", err)
 		}
@@ -624,7 +627,7 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 
 	case "actualizar_estado_suscripcion":
 		service := argStr(args, "service_name", "")
-		single, matches, err := findSubscriptionByService(ctx.DB, service)
+		single, matches, err := findSubscriptionByService(ctx.DB, ctx.UserID, service)
 		if err != nil {
 			return "Error consultando suscripciones."
 		}
@@ -639,11 +642,11 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 		if mapped, ok := aliases[st]; ok {
 			st = mapped
 		}
-		updated, err := services.CambiarEstadoSuscripcion(ctx.DB, fmt.Sprint(single["id"]), st)
+		updated, err := services.CambiarEstadoSuscripcion(ctx.DB, ctx.UserID, fmt.Sprint(single["id"]), st)
 		if err != nil {
 			return err.Error()
 		}
-		ctx.WsManager.Broadcast("subscriptions_updated", updated)
+		ctx.WsManager.BroadcastToUser(ctx.UserID, "subscriptions_updated", updated)
 		labels := map[string]string{"active": "activa", "paused": "pausada", "cancelled": "cancelada"}
 		msg := fmt.Sprintf("%v quedó %s.", updated["service_name"], labels[st])
 		ctx.DirectActionResults = append(ctx.DirectActionResults, msg)
@@ -651,7 +654,7 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 
 	case "confirmar_pago_suscripcion":
 		service := argStr(args, "service_name", "")
-		single, matches, err := findSubscriptionByService(ctx.DB, service)
+		single, matches, err := findSubscriptionByService(ctx.DB, ctx.UserID, service)
 		if err != nil {
 			return "Error consultando suscripciones."
 		}
@@ -670,7 +673,7 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 			curPtr = &c
 		}
 		res, err := services.MarcarSuscripcionPagada(
-			ctx.DB, ctx.HTTPClient, ctx.CurrencyCache, fmt.Sprint(single["id"]),
+			ctx.DB, ctx.HTTPClient, ctx.CurrencyCache, ctx.UserID, fmt.Sprint(single["id"]),
 			amtPtr, curPtr, nil, nil, ctx.SourceMessageID,
 		)
 		if err != nil {
@@ -682,8 +685,8 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 			ctx.DirectActionResults = append(ctx.DirectActionResults, msg)
 			return msg
 		}
-		ctx.WsManager.Broadcast("transactions_updated", res["transaction"])
-		ctx.WsManager.Broadcast("subscriptions_updated", res["subscription"])
+		ctx.WsManager.BroadcastToUser(ctx.UserID, "transactions_updated", res["transaction"])
+		ctx.WsManager.BroadcastToUser(ctx.UserID, "subscriptions_updated", res["subscription"])
 		txObj := res["transaction"].(models.TransactionResponse)
 		subObj := res["subscription"].(map[string]any)
 		msg := fmt.Sprintf("Pago de %s registrado: egreso de S/ %.2f el %s. Próximo cobro: %v.", service, txObj.Monto, txObj.Fecha, subObj["next_due"])

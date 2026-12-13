@@ -14,17 +14,17 @@ import (
 	"finanzas-bot/internal/services"
 )
 
-func GuardarMensajeHistorial(db *sql.DB, chatID int64, role, text string) {
-	if text == "" {
+func GuardarMensajeHistorial(db *sql.DB, userID string, chatID int64, role, text string) {
+	if text == "" || userID == "" {
 		return
 	}
 	now := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
-	_, _ = db.Exec("INSERT INTO chat_history (chat_id, role, text, created_at) VALUES (?, ?, ?, ?)", chatID, role, text, now)
-	_, _ = db.Exec("DELETE FROM chat_history WHERE chat_id = ? AND id NOT IN (SELECT id FROM chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT 40)", chatID, chatID)
+	_, _ = db.Exec("INSERT INTO chat_history (user_id, chat_id, role, text, created_at) VALUES (?, ?, ?, ?, ?)", userID, chatID, role, text, now)
+	_, _ = db.Exec("DELETE FROM chat_history WHERE user_id = ? AND id NOT IN (SELECT id FROM chat_history WHERE user_id = ? ORDER BY id DESC LIMIT 40)", userID, userID)
 }
 
-func obtenerHistorialReciente(db *sql.DB, chatID int64, limite int) []map[string]string {
-	rows, err := db.Query("SELECT role, text FROM chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT ?", chatID, limite)
+func obtenerHistorialReciente(db *sql.DB, userID string, limite int) []map[string]string {
+	rows, err := db.Query("SELECT role, text FROM chat_history WHERE user_id = ? ORDER BY id DESC LIMIT ?", userID, limite)
 	if err != nil {
 		return nil
 	}
@@ -79,13 +79,16 @@ func TranscribirAudioOpenAI(s config.Settings, client *http.Client, audioBytes [
 	return strings.TrimSpace(out.Text), nil
 }
 
-func construirSystemPrompt(s config.Settings) string {
+func construirSystemPrompt(displayName string) string {
 	hoy := config.LimaNow()
 	dias := []string{"Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"}
 	diaNombre := dias[hoy.Weekday()]
+	if strings.TrimSpace(displayName) == "" {
+		displayName = "Usuario"
+	}
 	return fmt.Sprintf(
-		"Eres el asistente financiero personal de %s en Telegram.\nFecha actual en Lima (UTC-5): %s %s.\n\nREGLAS PRINCIPALES:\n1. Responde directo, claro y conciso en español.\n2. Para gastos, compras o ingresos llama a `proponer_transaccion`.\n3. `proponer_transaccion` crea una vista previa con botones; NO digas que ya quedó guardado definitivamente.\n4. Deudas -> `registrar_deuda` / `listar_deudas`.\n5. Recordatorios -> `registrar_recordatorio` / `listar_recordatorios`.\n6. Consultas -> herramientas de consulta.\n7. Suscripciones -> `proponer_suscripcion` (espera Confirmar).\n8. Consultas de suscripciones -> `consultar_suscripciones` / `resumen_gasto_suscripciones`; pausar/cancelar -> `actualizar_estado_suscripcion`; pago explícito -> `confirmar_pago_suscripcion`.",
-		s.UserDisplayName, diaNombre, hoy.Format("2006-01-02"),
+		"Eres MistikitoBot, el asistente financiero personal de %s en Telegram.\nFecha actual en Lima (UTC-5): %s %s.\n\nREGLAS PRINCIPALES:\n1. Responde directo, claro y conciso en español.\n2. Para gastos, compras o ingresos llama a `proponer_transaccion`.\n3. `proponer_transaccion` crea una vista previa con botones; NO digas que ya quedó guardado definitivamente.\n4. Deudas -> `registrar_deuda` / `listar_deudas`.\n5. Recordatorios -> `registrar_recordatorio` / `listar_recordatorios`.\n6. Consultas -> herramientas de consulta.\n7. Suscripciones -> `proponer_suscripcion` (espera Confirmar).\n8. Consultas de suscripciones -> `consultar_suscripciones` / `resumen_gasto_suscripciones`; pausar/cancelar -> `actualizar_estado_suscripcion`; pago explícito -> `confirmar_pago_suscripcion`.",
+		displayName, diaNombre, hoy.Format("2006-01-02"),
 	)
 }
 
@@ -95,6 +98,7 @@ func EjecutarAgenteTexto(
 	httpClient *http.Client,
 	cache *services.CurrencyCache,
 	wsManager *services.WsManager,
+	user services.UserRecord,
 	chatID int64,
 	textoUsuario, sourceMessageID string,
 ) (string, []map[string]any, bool, error) {
@@ -102,8 +106,8 @@ func EjecutarAgenteTexto(
 		return "", nil, false, fmt.Errorf("Falta OPENAI_API_KEY válida en .env")
 	}
 
-	messages := []any{map[string]any{"role": "system", "content": construirSystemPrompt(s)}}
-	for _, h := range obtenerHistorialReciente(db, chatID, 8) {
+	messages := []any{map[string]any{"role": "system", "content": construirSystemPrompt(user.DisplayName)}}
+	for _, h := range obtenerHistorialReciente(db, user.ID, 8) {
 		messages = append(messages, map[string]any{"role": h["role"], "content": h["text"]})
 	}
 	messages = append(messages, map[string]any{"role": "user", "content": textoUsuario})
@@ -117,6 +121,8 @@ func EjecutarAgenteTexto(
 		HTTPClient:      httpClient,
 		CurrencyCache:   cache,
 		WsManager:       wsManager,
+		UserID:          user.ID,
+		UserDisplayName: user.DisplayName,
 		ChatID:          chatID,
 		SourceMessageID: sourceMessageID,
 	}

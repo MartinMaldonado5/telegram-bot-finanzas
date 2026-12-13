@@ -21,6 +21,7 @@ func AnalizarReciboConIA(
 	db *sql.DB,
 	httpClient *http.Client,
 	cache *CurrencyCache,
+	userID string,
 	content []byte,
 	contentType, caption, filename string,
 ) (map[string]any, error) {
@@ -35,7 +36,7 @@ func AnalizarReciboConIA(
 	}
 
 	mediaHash := CalcularSHA256(content)
-	dupMedia, err := BuscarDuplicadoMedia(db, mediaHash)
+	dupMedia, err := BuscarDuplicadoMedia(db, userID, mediaHash)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +179,7 @@ func AnalizarReciboConIA(
 			"Posible captura duplicada: ya se registró una imagen idéntica el %v por S/ %.2f (%v).",
 			dupMedia["fecha"], dupMedia["monto"], dupMedia["descripcion"],
 		)
-	} else if dupSoft, _ := BuscarDuplicadoReciente(db, montoPEN, ext.Tipo, ext.Fecha); dupSoft != nil {
+	} else if dupSoft, _ := BuscarDuplicadoReciente(db, userID, montoPEN, ext.Tipo, ext.Fecha); dupSoft != nil {
 		dupWarn = fmt.Sprintf(
 			"Posible movimiento repetido: ya existe un %v el %v por S/ %.2f (%v).",
 			dupSoft["tipo"], dupSoft["fecha"], dupSoft["monto"], dupSoft["descripcion"],

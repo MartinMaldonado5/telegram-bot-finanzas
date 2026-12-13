@@ -203,18 +203,18 @@ func PrepareSubscription(in models.SuscripcionInput) (PreparedSubscription, erro
 }
 
 func scanSubscription(scanner interface{ Scan(...any) error }) (map[string]any, error) {
-	var id, service, plan, curr, unit, nextDue, startDate, cat, status, notes, createdAt, updatedAt string
+	var id, userID, service, plan, curr, unit, nextDue, startDate, cat, status, notes, createdAt, updatedAt string
 	var amount float64
 	var interval, anchorDay, anchorEnd, remDays int
 	if err := scanner.Scan(
-		&id, &service, &plan, &amount, &curr, &interval, &unit, &nextDue, &startDate,
+		&id, &userID, &service, &plan, &amount, &curr, &interval, &unit, &nextDue, &startDate,
 		&anchorDay, &anchorEnd, &cat, &remDays, &status, &notes, &createdAt, &updatedAt,
 	); err != nil {
 		return nil, err
 	}
 	monthlyEq := math.Round(EquivalentMonthlyAmount(amount, interval, unit)*100) / 100
 	return map[string]any{
-		"id": id, "service_name": service, "plan_name": plan, "amount": amount,
+		"id": id, "user_id": userID, "service_name": service, "plan_name": plan, "amount": amount,
 		"currency": curr, "billing_interval": interval, "billing_unit": unit,
 		"next_due": nextDue, "start_date": startDate, "anchor_day": anchorDay,
 		"anchor_is_month_end": anchorEnd, "category": cat,
@@ -223,48 +223,53 @@ func scanSubscription(scanner interface{ Scan(...any) error }) (map[string]any, 
 	}, nil
 }
 
-const subCols = "id, service_name, plan_name, amount, currency, billing_interval, billing_unit, next_due, start_date, anchor_day, anchor_is_month_end, category, reminder_days_before, status, notes, created_at, updated_at"
+const subCols = "id, user_id, service_name, plan_name, amount, currency, billing_interval, billing_unit, next_due, start_date, anchor_day, anchor_is_month_end, category, reminder_days_before, status, notes, created_at, updated_at"
 
-func InsertSubscriptionExec(exec sqlExecutor, queryRow func(string, ...any) *sql.Row, p PreparedSubscription) (map[string]any, error) {
+func InsertSubscriptionExec(exec sqlExecutor, queryRow func(string, ...any) *sql.Row, userID string, p PreparedSubscription) (map[string]any, error) {
+	if strings.TrimSpace(userID) == "" {
+		return nil, fmt.Errorf("Usuario requerido.")
+	}
 	now := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
 	subID := NewShortID(16)
 	_, err := exec.Exec(
 		`INSERT INTO subscriptions (
-			id, service_name, plan_name, amount, currency, billing_interval,
+			id, user_id, service_name, plan_name, amount, currency, billing_interval,
 			billing_unit, next_due, start_date, anchor_day, anchor_is_month_end,
 			category, reminder_days_before, status, notes, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
-		subID, p.ServiceName, p.PlanName, p.Amount, p.Currency, p.BillingInterval,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+		subID, userID, p.ServiceName, p.PlanName, p.Amount, p.Currency, p.BillingInterval,
 		p.BillingUnit, p.NextDue, p.StartDate, p.AnchorDay, p.AnchorIsMonthEnd,
 		p.Category, p.ReminderDaysBefore, p.Notes, now, now,
 	)
 	if err != nil {
 		return nil, err
 	}
-	return scanSubscription(queryRow("SELECT "+subCols+" FROM subscriptions WHERE id = ?", subID))
+	return scanSubscription(queryRow("SELECT "+subCols+" FROM subscriptions WHERE id = ? AND user_id = ?", subID, userID))
 }
 
-func CrearSuscripcion(db *sql.DB, in models.SuscripcionInput) (map[string]any, error) {
+func CrearSuscripcion(db *sql.DB, userID string, in models.SuscripcionInput) (map[string]any, error) {
 	prep, err := PrepareSubscription(in)
 	if err != nil {
 		return nil, err
 	}
-	return InsertSubscriptionExec(db, db.QueryRow, prep)
+	return InsertSubscriptionExec(db, db.QueryRow, userID, prep)
 }
 
-func ObtenerSuscripcion(db *sql.DB, id string) (map[string]any, error) {
-	m, err := scanSubscription(db.QueryRow("SELECT "+subCols+" FROM subscriptions WHERE id = ?", id))
+func ObtenerSuscripcion(db *sql.DB, userID, id string) (map[string]any, error) {
+	m, err := scanSubscription(db.QueryRow("SELECT "+subCols+" FROM subscriptions WHERE id = ? AND user_id = ?", id, userID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	return m, err
 }
 
-func ListarSuscripciones(db *sql.DB) ([]map[string]any, error) {
+func ListarSuscripciones(db *sql.DB, userID string) ([]map[string]any, error) {
 	rows, err := db.Query(
 		`SELECT ` + subCols + ` FROM subscriptions
+		 WHERE user_id = ?
 		 ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END,
 		          next_due ASC, service_name COLLATE NOCASE ASC`,
+		userID,
 	)
 	if err != nil {
 		return nil, err
@@ -279,7 +284,7 @@ func ListarSuscripciones(db *sql.DB) ([]map[string]any, error) {
 	return out, nil
 }
 
-func ActualizarSuscripcion(db *sql.DB, id string, in models.SuscripcionInput) (map[string]any, error) {
+func ActualizarSuscripcion(db *sql.DB, userID, id string, in models.SuscripcionInput) (map[string]any, error) {
 	p, err := PrepareSubscription(in)
 	if err != nil {
 		return nil, err
@@ -291,10 +296,10 @@ func ActualizarSuscripcion(db *sql.DB, id string, in models.SuscripcionInput) (m
 			billing_interval = ?, billing_unit = ?, next_due = ?, start_date = ?,
 			anchor_day = ?, anchor_is_month_end = ?, category = ?,
 			reminder_days_before = ?, notes = ?, updated_at = ?
-		 WHERE id = ?`,
+		 WHERE id = ? AND user_id = ?`,
 		p.ServiceName, p.PlanName, p.Amount, p.Currency, p.BillingInterval,
 		p.BillingUnit, p.NextDue, p.StartDate, p.AnchorDay, p.AnchorIsMonthEnd,
-		p.Category, p.ReminderDaysBefore, p.Notes, now, id,
+		p.Category, p.ReminderDaysBefore, p.Notes, now, id, userID,
 	)
 	if err != nil {
 		return nil, err
@@ -302,26 +307,26 @@ func ActualizarSuscripcion(db *sql.DB, id string, in models.SuscripcionInput) (m
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil, fmt.Errorf("%w: No se encontró esa suscripción.", ErrNotFound)
 	}
-	return ObtenerSuscripcion(db, id)
+	return ObtenerSuscripcion(db, userID, id)
 }
 
-func CambiarEstadoSuscripcion(db *sql.DB, id, status string) (map[string]any, error) {
+func CambiarEstadoSuscripcion(db *sql.DB, userID, id, status string) (map[string]any, error) {
 	if status != "active" && status != "paused" && status != "cancelled" {
 		return nil, fmt.Errorf("El estado debe ser active, paused o cancelled.")
 	}
 	now := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
-	res, err := db.Exec("UPDATE subscriptions SET status = ?, updated_at = ? WHERE id = ?", status, now, id)
+	res, err := db.Exec("UPDATE subscriptions SET status = ?, updated_at = ? WHERE id = ? AND user_id = ?", status, now, id, userID)
 	if err != nil {
 		return nil, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil, fmt.Errorf("%w: No se encontró esa suscripción.", ErrNotFound)
 	}
-	return ObtenerSuscripcion(db, id)
+	return ObtenerSuscripcion(db, userID, id)
 }
 
-func ResumenSuscripciones(db *sql.DB) (map[string]any, error) {
-	subs, err := ListarSuscripciones(db)
+func ResumenSuscripciones(db *sql.DB, userID string) (map[string]any, error) {
+	subs, err := ListarSuscripciones(db, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -370,14 +375,14 @@ func ResumenSuscripciones(db *sql.DB) (map[string]any, error) {
 	}, nil
 }
 
-func HistorialPagos(db *sql.DB, subscriptionID string, limit int) ([]map[string]any, error) {
+func HistorialPagos(db *sql.DB, userID, subscriptionID string, limit int) ([]map[string]any, error) {
 	if limit < 1 {
 		limit = 1
 	} else if limit > 500 {
 		limit = 500
 	}
 	var exists string
-	if err := db.QueryRow("SELECT id FROM subscriptions WHERE id = ?", subscriptionID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+	if err := db.QueryRow("SELECT id FROM subscriptions WHERE id = ? AND user_id = ?", subscriptionID, userID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: No se encontró esa suscripción.", ErrNotFound)
 	}
 	rows, err := db.Query(
@@ -386,9 +391,9 @@ func HistorialPagos(db *sql.DB, subscriptionID string, limit int) ([]map[string]
 		        p.source_message_id, p.created_at, t.categoria, t.descripcion
 		 FROM subscription_payments p
 		 JOIN transactions t ON t.id = p.transaction_id
-		 WHERE p.subscription_id = ?
+		 WHERE p.subscription_id = ? AND p.user_id = ?
 		 ORDER BY p.paid_date DESC, p.created_at DESC LIMIT ?`,
-		subscriptionID, limit,
+		subscriptionID, userID, limit,
 	)
 	if err != nil {
 		return nil, err
@@ -415,7 +420,7 @@ func HistorialPagos(db *sql.DB, subscriptionID string, limit int) ([]map[string]
 	return out, nil
 }
 
-func findExistingPayment(q interface{ QueryRow(string, ...any) *sql.Row }, subID, cycleDue, srcMsg string) (map[string]any, error) {
+func findExistingPayment(q interface{ QueryRow(string, ...any) *sql.Row }, userID, subID, cycleDue, srcMsg string) (map[string]any, error) {
 	var row *sql.Row
 	var id, subscriptionID, cycleDueDate, paidDate, currOrig, txID, createdAt string
 	var amtOrig, amtPen, rate float64
@@ -424,13 +429,13 @@ func findExistingPayment(q interface{ QueryRow(string, ...any) *sql.Row }, subID
 
 	const cols = "id, subscription_id, cycle_due_date, paid_date, amount_original, currency_original, amount_pen, exchange_rate, transaction_id, source_message_id, created_at"
 	if srcMsg != "" {
-		row = q.QueryRow("SELECT "+cols+" FROM subscription_payments WHERE subscription_id = ? AND source_message_id = ?", subID, srcMsg)
+		row = q.QueryRow("SELECT "+cols+" FROM subscription_payments WHERE user_id = ? AND subscription_id = ? AND source_message_id = ?", userID, subID, srcMsg)
 		if err := row.Scan(&id, &subscriptionID, &cycleDueDate, &paidDate, &amtOrig, &currOrig, &amtPen, &rate, &txID, &sMsg, &createdAt); err == nil {
 			found = true
 		}
 	}
 	if !found && cycleDue != "" {
-		row = q.QueryRow("SELECT "+cols+" FROM subscription_payments WHERE subscription_id = ? AND cycle_due_date = ?", subID, cycleDue)
+		row = q.QueryRow("SELECT "+cols+" FROM subscription_payments WHERE user_id = ? AND subscription_id = ? AND cycle_due_date = ?", userID, subID, cycleDue)
 		if err := row.Scan(&id, &subscriptionID, &cycleDueDate, &paidDate, &amtOrig, &currOrig, &amtPen, &rate, &txID, &sMsg, &createdAt); err == nil {
 			found = true
 		}
@@ -440,14 +445,14 @@ func findExistingPayment(q interface{ QueryRow(string, ...any) *sql.Row }, subID
 	}
 
 	var t models.TransactionResponse
-	err := q.QueryRow("SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro FROM transactions WHERE id = ?", txID).
+	err := q.QueryRow("SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro FROM transactions WHERE id = ? AND user_id = ?", txID, userID).
 		Scan(&t.ID, &t.Monto, &t.Tipo, &t.Categoria, &t.Descripcion, &t.Fecha, &t.FechaRegistro)
 	var txOut any
 	if err == nil {
 		t.Moneda = "PEN"
 		txOut = t
 	}
-	subOut, _ := scanSubscription(q.QueryRow("SELECT "+subCols+" FROM subscriptions WHERE id = ?", subID))
+	subOut, _ := scanSubscription(q.QueryRow("SELECT "+subCols+" FROM subscriptions WHERE id = ? AND user_id = ?", subID, userID))
 	var sm any
 	if sMsg.Valid {
 		sm = sMsg.String
@@ -469,14 +474,14 @@ func MarcarSuscripcionPagada(
 	db *sql.DB,
 	httpClient *http.Client,
 	cache *CurrencyCache,
-	subscriptionID string,
+	userID, subscriptionID string,
 	amount *float64,
 	currency *string,
 	paidDate *string,
 	cycleDueDate *string,
 	sourceMessageID string,
 ) (map[string]any, error) {
-	initial, err := ObtenerSuscripcion(db, subscriptionID)
+	initial, err := ObtenerSuscripcion(db, userID, subscriptionID)
 	if err != nil {
 		return nil, err
 	}
@@ -504,7 +509,7 @@ func MarcarSuscripcionPagada(
 		if hasCycleParam {
 			cycleCheck = expectedDue
 		}
-		if ex, _ := findExistingPayment(db, subscriptionID, cycleCheck, srcMsg); ex != nil {
+		if ex, _ := findExistingPayment(db, userID, subscriptionID, cycleCheck, srcMsg); ex != nil {
 			return ex, nil
 		}
 	}
@@ -553,11 +558,11 @@ func MarcarSuscripcionPagada(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if ex, _ := findExistingPayment(tx, subscriptionID, expectedDue, srcMsg); ex != nil {
+	if ex, _ := findExistingPayment(tx, userID, subscriptionID, expectedDue, srcMsg); ex != nil {
 		return ex, nil
 	}
 
-	current, err := scanSubscription(tx.QueryRow("SELECT "+subCols+" FROM subscriptions WHERE id = ?", subscriptionID))
+	current, err := scanSubscription(tx.QueryRow("SELECT "+subCols+" FROM subscriptions WHERE id = ? AND user_id = ?", subscriptionID, userID))
 	if err != nil || current["status"] != "active" {
 		return nil, fmt.Errorf("La suscripción ya no está activa.")
 	}
@@ -579,7 +584,7 @@ func MarcarSuscripcionPagada(
 		desc += fmt.Sprintf(" [%s %.2f; T.C. %.4f]", origCurr, origAmount, rate)
 	}
 	cat, _ := current["category"].(string)
-	txCreated, err := InsertarTransaccionExec(tx, amountPEN, "egreso", cat, desc, paidOn, origCurr, &origAmount, nil)
+	txCreated, err := InsertarTransaccionExec(tx, userID, amountPEN, "egreso", cat, desc, paidOn, origCurr, &origAmount, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -590,11 +595,11 @@ func MarcarSuscripcionPagada(
 	}
 	_, err = tx.Exec(
 		`INSERT INTO subscription_payments (
-			id, subscription_id, cycle_due_date, paid_date, amount_original,
+			id, user_id, subscription_id, cycle_due_date, paid_date, amount_original,
 			currency_original, amount_pen, exchange_rate, transaction_id,
 			source_message_id, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		paymentID, subscriptionID, expectedDue, paidOn, origAmount, origCurr, amountPEN, rate, txCreated.ID, srcArg, now,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		paymentID, userID, subscriptionID, expectedDue, paidOn, origAmount, origCurr, amountPEN, rate, txCreated.ID, srcArg, now,
 	)
 	if err != nil {
 		return nil, err
@@ -611,14 +616,14 @@ func MarcarSuscripcionPagada(
 		return nil, err
 	}
 	nextDue := nextDueDt.Format("2006-01-02")
-	if _, err := tx.Exec("UPDATE subscriptions SET next_due = ?, updated_at = ? WHERE id = ?", nextDue, now, subscriptionID); err != nil {
+	if _, err := tx.Exec("UPDATE subscriptions SET next_due = ?, updated_at = ? WHERE id = ? AND user_id = ?", nextDue, now, subscriptionID, userID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 
-	updatedSub, _ := ObtenerSuscripcion(db, subscriptionID)
+	updatedSub, _ := ObtenerSuscripcion(db, userID, subscriptionID)
 	return map[string]any{
 		"status": "paid",
 		"payment": map[string]any{
@@ -635,14 +640,40 @@ func MarcarSuscripcionPagada(
 func SuscripcionesPorNotificar(db *sql.DB) ([]map[string]any, error) {
 	today, _ := models.ParseISODate(config.LimaTodayStr())
 	horizon := today.AddDate(0, 0, 30).Format("2006-01-02")
-	rows, err := db.Query("SELECT "+subCols+" FROM subscriptions WHERE status = 'active' AND next_due <= ? ORDER BY next_due ASC", horizon)
+	rows, err := db.Query(
+		`SELECT s.id, s.user_id, s.service_name, s.plan_name, s.amount, s.currency, s.billing_interval,
+		        s.billing_unit, s.next_due, s.start_date, s.anchor_day, s.anchor_is_month_end,
+		        s.category, s.reminder_days_before, s.status, s.notes, s.created_at, s.updated_at,
+		        u.telegram_chat_id
+		 FROM subscriptions s
+		 JOIN users u ON u.id = s.user_id
+		 WHERE s.status = 'active' AND u.telegram_chat_id IS NOT NULL AND s.next_due <= ?
+		 ORDER BY s.next_due ASC`,
+		horizon,
+	)
 	if err != nil {
 		return nil, err
 	}
 	var candidates []map[string]any
 	for rows.Next() {
-		if m, err := scanSubscription(rows); err == nil {
-			candidates = append(candidates, m)
+		var id, userID, service, plan, curr, unit, nextDue, startDate, cat, status, notes, createdAt, updatedAt string
+		var amount float64
+		var interval, anchorDay, anchorEnd, remDays int
+		var chatID int64
+		if rows.Scan(
+			&id, &userID, &service, &plan, &amount, &curr, &interval, &unit, &nextDue, &startDate,
+			&anchorDay, &anchorEnd, &cat, &remDays, &status, &notes, &createdAt, &updatedAt, &chatID,
+		) == nil {
+			monthlyEq := math.Round(EquivalentMonthlyAmount(amount, interval, unit)*100) / 100
+			candidates = append(candidates, map[string]any{
+				"id": id, "user_id": userID, "telegram_chat_id": chatID,
+				"service_name": service, "plan_name": plan, "amount": amount,
+				"currency": curr, "billing_interval": interval, "billing_unit": unit,
+				"next_due": nextDue, "start_date": startDate, "anchor_day": anchorDay,
+				"anchor_is_month_end": anchorEnd, "category": cat,
+				"reminder_days_before": remDays, "status": status, "notes": notes,
+				"created_at": createdAt, "updated_at": updatedAt, "monthly_equivalent": monthlyEq,
+			})
 		}
 	}
 	_ = rows.Close()
@@ -679,11 +710,11 @@ func SuscripcionesPorNotificar(db *sql.DB) ([]map[string]any, error) {
 	return out, nil
 }
 
-func MarcarAvisoSuscripcionEnviado(db *sql.DB, subID, cycleDue, stage string) error {
+func MarcarAvisoSuscripcionEnviado(db *sql.DB, userID, subID, cycleDue, stage string) error {
 	now := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
 	_, err := db.Exec(
-		"INSERT OR IGNORE INTO subscription_notifications (id, subscription_id, cycle_due_date, stage, sent_at) VALUES (?, ?, ?, ?, ?)",
-		NewShortID(16), subID, cycleDue, stage, now,
+		"INSERT OR IGNORE INTO subscription_notifications (id, user_id, subscription_id, cycle_due_date, stage, sent_at) VALUES (?, ?, ?, ?, ?, ?)",
+		NewShortID(16), userID, subID, cycleDue, stage, now,
 	)
 	return err
 }
