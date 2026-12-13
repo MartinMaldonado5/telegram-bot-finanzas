@@ -18,7 +18,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
-    <link rel="stylesheet" href="/static/styles.css?v=4">
+    <link rel="stylesheet" href="/static/styles.css?v=5">
 
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
 </head>
@@ -126,9 +126,9 @@
                         </button>
                     </li>
                     <li>
-                        <button type="button" class="sidebar-menu-btn" data-section="sec-assistant" data-title="Asistente e IA" data-kicker="Escáner y Telegram">
-                            <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i>
-                            <span class="nav-label">Asistente</span>
+                        <button type="button" class="sidebar-menu-btn" data-section="sec-settings" data-title="Configuración" data-kicker="Cuenta e integraciones">
+                            <i class="fa-solid fa-gear" aria-hidden="true"></i>
+                            <span class="nav-label">Configuración</span>
                         </button>
                     </li>
                 </ul>
@@ -237,6 +237,12 @@
                             <div class="section-card-head">
                                 <h2><i class="fa-solid fa-circle-plus"></i> <span id="form-title">Nueva Transacción</span></h2>
                             </div>
+
+                            <div class="segmented-control" id="tx-create-mode-seg" style="margin-bottom: 1rem;">
+                                <button type="button" class="seg-btn active" data-mode="manual"><i class="fa-solid fa-pen"></i> Manual</button>
+                                <button type="button" class="seg-btn" data-mode="scan"><i class="fa-solid fa-camera"></i> Escanear IA</button>
+                            </div>
+
                             <form id="finance-form">
                                 <div class="form-group">
                                     <label>Tipo de movimiento</label>
@@ -295,6 +301,33 @@
                                     </button>
                                 </div>
                             </form>
+
+                            <div id="tx-scan-pane" hidden>
+                                <p style="font-size:0.86rem; color:var(--text-muted); margin-bottom:0.85rem;">
+                                    Sube una captura de Yape/Plin, boleta o PDF para que la IA lo clasifique y guarde automáticamente.
+                                </p>
+                                <div id="drop-zone" class="drop-zone" role="button" tabindex="0" aria-label="Subir captura o PDF para analizar">
+                                    <input type="file" id="receipt-file" accept="image/*,application/pdf,.pdf" hidden>
+                                    <div id="drop-zone-content">
+                                        <i class="fa-solid fa-cloud-arrow-up drop-zone-icon"></i>
+                                        <strong style="display:block; font-size:0.95rem; margin-bottom:0.25rem;">Toca o arrastra tu captura o PDF</strong>
+                                        <span style="font-size:0.8rem; color:var(--text-muted);">Compatible con cámara iOS/Android, imágenes y PDF hasta 20 MB</span>
+                                    </div>
+                                    <div id="drop-zone-loading" hidden>
+                                        <div class="sk-scan-wrap">
+                                            <div class="sk-scan-header">
+                                                <span class="sk-scan-dot" aria-hidden="true"></span>
+                                                <span class="sk-scan-pill">Analizando comprobante con IA Vision...</span>
+                                            </div>
+                                            <div class="sk-scan-fields">
+                                                <div class="sk-bone sk-line" style="height:36px; border-radius:12px;"></div>
+                                                <div class="sk-bone sk-line" style="height:36px; border-radius:12px;"></div>
+                                            </div>
+                                            <div class="sk-bone sk-line" style="width:68%; height:14px;"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
 
                         <div class="section-card">
@@ -566,9 +599,44 @@
                     </div>
                 </section>
 
-                <!-- SECCIÓN 5: ASISTENTE E IA -->
-                <section id="sec-assistant" class="app-section">
+                <!-- SECCIÓN 5: CONFIGURACIÓN Y CUENTA -->
+                <section id="sec-settings" class="app-section">
                     <div class="main-grid">
+                        <div class="section-card">
+                            <div class="section-card-head">
+                                <h2><i class="fa-solid fa-user-shield"></i> Mi Cuenta y Cuota IA</h2>
+                                <span id="ai-quota-pill" class="pill-badge soon tabular">0 / 25</span>
+                            </div>
+
+                            <div class="profile-summary-box">
+                                <div class="profile-avatar" id="settings-user-avatar" aria-hidden="true">U</div>
+                                <div class="row-text">
+                                    <div class="row-title" id="settings-user-name">Usuario</div>
+                                    <div class="row-meta" id="settings-user-email">cuenta@correo.com</div>
+                                </div>
+                            </div>
+
+                            <div style="margin: 1rem 0;">
+                                <div style="display:flex; justify-content:space-between; font-size:0.82rem; color:var(--text-secondary); margin-bottom:0.4rem;">
+                                    <span>Consultas inteligentes de IA hoy</span>
+                                    <span id="ai-quota-detail" class="tabular" style="color:var(--text-muted);">25 disponibles</span>
+                                </div>
+                                <div class="quota-track" aria-hidden="true">
+                                    <div class="quota-fill" id="ai-quota-bar-fill" style="width: 0%;"></div>
+                                </div>
+                                <p class="helper-note">Los registros manuales (ingresos, egresos, deudas y suscripciones) son ilimitados.</p>
+                            </div>
+
+                            <div class="divider-top">
+                                <div style="font-size:0.82rem; font-weight:600; color:var(--text-secondary); margin-bottom:0.6rem;">Respaldo rápido de tus datos</div>
+                                <div class="btn-row">
+                                    <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-export-csv"><i class="fa-solid fa-file-csv"></i> Exportar CSV</button>
+                                    <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-export-xlsx"><i class="fa-solid fa-file-excel"></i> Exportar Excel</button>
+                                    <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-logout" style="color:#fda4af;"><i class="fa-solid fa-right-from-bracket"></i> Cerrar sesión</button>
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="section-card">
                             <div class="section-card-head">
                                 <h2><i class="fa-brands fa-telegram" style="color:#32ade6;"></i> @MistikitoBot (Telegram)</h2>
@@ -602,41 +670,6 @@
                                 <button type="button" id="btn-tg-unlink" class="btn btn-secondary btn-sm">
                                     <i class="fa-solid fa-link-slash"></i> Desvincular Telegram
                                 </button>
-                            </div>
-
-                            <div class="divider-top" style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-                                <span style="font-size:0.82rem; color:var(--text-muted);">Consultas inteligentes de IA hoy</span>
-                                <span id="ai-quota-pill" class="pill-badge soon tabular">0 / 25</span>
-                            </div>
-                        </div>
-
-                        <div class="section-card">
-                            <div class="section-card-head">
-                                <h2><i class="fa-solid fa-camera"></i> Escáner de Recibos IA</h2>
-                            </div>
-                            <p style="font-size:0.88rem; color:var(--text-muted); margin-bottom:1rem;">
-                                Toma una foto o sube un PDF/comprobante desde iPhone, Android o PC para registrarlo automáticamente.
-                            </p>
-                            <div id="drop-zone" class="drop-zone" role="button" tabindex="0" aria-label="Subir captura o PDF para analizar">
-                                <input type="file" id="receipt-file" accept="image/*,application/pdf,.pdf" hidden>
-                                <div id="drop-zone-content">
-                                    <i class="fa-solid fa-cloud-arrow-up drop-zone-icon"></i>
-                                    <strong style="display:block; font-size:0.95rem; margin-bottom:0.25rem;">Toca o arrastra tu captura o PDF</strong>
-                                    <span style="font-size:0.8rem; color:var(--text-muted);">Compatible con cámara iOS/Android, imágenes y PDF hasta 20 MB</span>
-                                </div>
-                                <div id="drop-zone-loading" hidden>
-                                    <div class="sk-scan-wrap">
-                                        <div class="sk-scan-header">
-                                            <span class="sk-scan-dot" aria-hidden="true"></span>
-                                            <span class="sk-scan-pill">Analizando comprobante con IA Vision...</span>
-                                        </div>
-                                        <div class="sk-scan-fields">
-                                            <div class="sk-bone sk-line" style="height:36px; border-radius:12px;"></div>
-                                            <div class="sk-bone sk-line" style="height:36px; border-radius:12px;"></div>
-                                        </div>
-                                        <div class="sk-bone sk-line" style="width:68%; height:14px;"></div>
-                                    </div>
-                                </div>
                             </div>
                         </div>
                     </div>
@@ -738,6 +771,6 @@
         </div>
     </div>
 
-    <script type="module" src="/static/app.js?v=4"></script>
+    <script type="module" src="/static/app.js?v=5"></script>
 </body>
 </html>

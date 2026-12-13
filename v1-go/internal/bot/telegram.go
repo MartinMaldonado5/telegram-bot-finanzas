@@ -562,7 +562,7 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 				codeArg = strings.Join(fields[1:], "")
 			}
 			if codeArg == "" {
-				EnviarMensajeTelegram(s, client, chatID, "🔗 Escribe tu código después del comando, por ejemplo:\n`/vincular MK-AB12CD`\n\nPuedes generarlo en la pestaña *Asistente* dentro de tu panel web.", nil)
+				EnviarMensajeTelegram(s, client, chatID, "🔗 Escribe tu código después del comando, por ejemplo:\n`/vincular MK-AB12CD`\n\nPuedes generarlo en la pestaña *Configuración* dentro de tu panel web.", nil)
 				return
 			}
 			linkedUser, err := services.RedeemTelegramLinkCode(db, codeArg, chatID)
@@ -583,7 +583,7 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			if !linked {
 				EnviarMensajeTelegram(
 					s, client, chatID,
-					fmt.Sprintf("👋 *¡Bienvenido a @MistikitoBot!*\n\nPara empezar a registrar tus finanzas privadas:\n1. Crea tu cuenta o inicia sesión en:\n%s\n2. Entra a *Asistente* → toca *Generar código de vinculación*.\n3. Envíame `/vincular TU_CODIGO` aquí mismo.", s.WebAppURL),
+					fmt.Sprintf("👋 *¡Bienvenido a @MistikitoBot!*\n\nPara empezar a registrar tus finanzas privadas:\n1. Crea tu cuenta o inicia sesión en:\n%s\n2. Entra a *Configuración* → toca *Generar código de vinculación*.\n3. Envíame `/vincular TU_CODIGO` aquí mismo.", s.WebAppURL),
 					unlinkedInlineKeyboard(s),
 				)
 				return
@@ -600,7 +600,7 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 	if !linked {
 		EnviarMensajeTelegram(
 			s, client, chatID,
-			fmt.Sprintf("🔐 Tu Telegram aún no está vinculado a ninguna cuenta.\n\nCrea tu cuenta en:\n%s\nGenera tu código en *Asistente* y envíame `/vincular TU_CODIGO`.", s.WebAppURL),
+			fmt.Sprintf("🔐 Tu Telegram aún no está vinculado a ninguna cuenta.\n\nCrea tu cuenta en:\n%s\nGenera tu código en *Configuración* y envíame `/vincular TU_CODIGO`.", s.WebAppURL),
 			unlinkedInlineKeyboard(s),
 		)
 		return

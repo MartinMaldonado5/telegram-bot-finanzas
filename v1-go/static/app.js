@@ -265,8 +265,8 @@ function showModuleSkeleton(sectionId) {
     setSummarySkeletonLoading(true, '#sec-subscriptions');
     attachCardMask(document.querySelector('#sec-subscriptions .section-card'), 4);
     renderSkeletonRows($('subscriptions-container'), 4);
-  } else if (sectionId === 'sec-assistant') {
-    document.querySelectorAll('#sec-assistant .section-card').forEach((card) => attachCardMask(card, 3));
+  } else if (sectionId === 'sec-settings') {
+    document.querySelectorAll('#sec-settings .section-card').forEach((card) => attachCardMask(card, 3));
   }
 }
 
@@ -295,7 +295,7 @@ async function switchSection(sectionId) {
   const token = ++state.navToken;
   showModuleSkeleton(sectionId);
   const minDelay = new Promise((resolve) => setTimeout(resolve, 460));
-  const refreshPromise = sectionId === 'sec-assistant' ? refreshAuthProfile() : cargarDatos({ silentIfStaleToken: token, deferRender: true });
+  const refreshPromise = sectionId === 'sec-settings' ? refreshAuthProfile() : cargarDatos({ silentIfStaleToken: token, deferRender: true });
   await Promise.all([minDelay, refreshPromise]);
   if (token !== state.navToken) return;
 
@@ -335,7 +335,26 @@ function applySessionData(data) {
     $('tg-linked-desc').textContent = `Conectado (${state.email}): todo lo que envíes a @MistikitoBot va directo a tu panel privado.`;
   }
   if ($('ai-quota-pill')) {
-    $('ai-quota-pill').textContent = state.aiLimit > 0 ? `${state.aiUsed} / ${state.aiLimit}` : `${state.aiUsed} hoy (ilimitado)`;
+    $('ai-quota-pill').textContent = state.aiLimit > 0 ? `${state.aiUsed} / ${state.aiLimit}` : `${state.aiUsed} hoy`;
+  }
+  if ($('settings-user-name')) $('settings-user-name').textContent = state.username || 'Usuario';
+  if ($('settings-user-email')) $('settings-user-email').textContent = state.email || 'Sin correo';
+  if ($('settings-user-avatar')) {
+    const initials = (state.username || 'U')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('');
+    $('settings-user-avatar').textContent = initials || 'U';
+  }
+  if ($('ai-quota-detail')) {
+    $('ai-quota-detail').textContent =
+      state.aiLimit > 0 ? `${Math.max(0, state.aiRemaining)} disponibles` : 'Ilimitado';
+  }
+  if ($('ai-quota-bar-fill')) {
+    const pct = state.aiLimit > 0 ? Math.min(100, Math.round((state.aiUsed / state.aiLimit) * 100)) : 20;
+    $('ai-quota-bar-fill').style.width = `${pct}%`;
   }
 }
 
@@ -843,6 +862,9 @@ function renderTransactions() {
 function startEditTransaction(tx) {
   state.editTransactionId = tx.id;
   switchSection('sec-transactions');
+  setSegmentedValue('tx-create-mode-seg', 'mode', 'manual', null);
+  $('finance-form').hidden = false;
+  $('tx-scan-pane').hidden = true;
   $('form-title').textContent = 'Editar Transacción';
   $('btn-tx-submit-label').textContent = 'Actualizar movimiento';
   $('btn-tx-cancel-edit').hidden = false;
@@ -1377,6 +1399,14 @@ function setupEventHandlers() {
     $('quick-tx-form').hidden = mode !== 'manual';
     $('quick-scan-pane').hidden = mode !== 'scan';
   });
+  setupSegmented('tx-create-mode-seg', null, (mode) => {
+    const isScan = mode === 'scan';
+    $('finance-form').hidden = isScan;
+    $('tx-scan-pane').hidden = !isScan;
+    if (isScan && state.editTransactionId) {
+      cancelEditTransaction();
+    }
+  });
 
   // Quick Sheet Modal
   $('btn-quick-add').addEventListener('click', openQuickSheet);
@@ -1476,7 +1506,7 @@ function setupEventHandlers() {
       $('tg-code-box').hidden = true;
       await enterAuthenticatedApp();
       if (isReg) {
-        showToast('¡Cuenta creada! Vincula @MistikitoBot en la pestaña Asistente.', 'success');
+        showToast('¡Cuenta creada! Vincula @MistikitoBot en Configuración.', 'success');
       }
     } catch {
       $('login-error-text').textContent = 'No se pudo conectar con el servidor.';
@@ -1492,6 +1522,9 @@ function setupEventHandlers() {
   };
   $('btn-web-logout-desktop').addEventListener('click', doLogout);
   $('btn-web-logout-mobile').addEventListener('click', doLogout);
+  if ($('btn-settings-logout')) $('btn-settings-logout').addEventListener('click', doLogout);
+  if ($('btn-settings-export-csv')) $('btn-settings-export-csv').addEventListener('click', () => downloadExport('csv'));
+  if ($('btn-settings-export-xlsx')) $('btn-settings-export-xlsx').addEventListener('click', () => downloadExport('xlsx'));
 
   // Telegram @MistikitoBot manual code linking
   $('btn-tg-gen-code').addEventListener('click', async () => {

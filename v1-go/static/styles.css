@@ -350,7 +350,7 @@ p {
 .sidebar-menu-btn {
   width: 100%;
   min-height: 50px;
-  padding: 6px 4px;
+  padding: 6px 2px;
   border: none;
   border-radius: 16px;
   background: transparent;
@@ -360,9 +360,10 @@ p {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  font-size: 0.7rem;
+  font-size: clamp(0.6rem, 1.8vw, 0.7rem);
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
   cursor: pointer;
   transition: transform 0.16s var(--ease-spring), color 0.18s ease, background-color 0.18s ease;
 }
@@ -1448,6 +1449,46 @@ textarea.form-control {
   font-weight: 700;
   color: #e9d5ff;
   letter-spacing: 0.03em;
+}
+
+/* Profile & AI Quota Bar inside Configuración */
+.profile-summary-box {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.9rem 1rem;
+  border-radius: var(--radius-inner);
+  background: var(--glass-surface);
+  border: 1px solid var(--border-hairline);
+}
+
+.profile-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%);
+  color: #fff;
+  font-weight: 700;
+  font-size: 1.05rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.quota-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.quota-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #8b5cf6 0%, #32ade6 100%);
+  transition: width 0.35s var(--ease-spring);
 }
 
 /* Subscriptions Item Card */
