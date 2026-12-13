@@ -39,7 +39,60 @@ const state = {
   ws: null,
   wsReconnectDelay: 1500,
   charts: { bar: null, line: null },
+  lenis: null,
+  lenisRafId: null,
 };
+
+function initLenis() {
+  if (state.lenis) return;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  if (typeof window.Lenis !== 'function') return;
+
+  const instance = new window.Lenis({
+    duration: 1.05,
+    easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+    smoothWheel: true,
+    syncTouch: false,
+    wheelMultiplier: 0.95,
+    prevent: (node) =>
+      Boolean(node?.closest?.('.items-list, .ios-sheet, .sheet-backdrop, .apexcharts-canvas, [data-lenis-prevent]')),
+  });
+  state.lenis = instance;
+
+  const raf = (time) => {
+    if (!state.lenis) return;
+    state.lenis.raf(time);
+    state.lenisRafId = requestAnimationFrame(raf);
+  };
+  state.lenisRafId = requestAnimationFrame(raf);
+}
+
+function pauseLenis() {
+  try {
+    state.lenis?.stop();
+  } catch {}
+}
+
+function resumeLenis() {
+  try {
+    state.lenis?.start();
+    state.lenis?.resize();
+  } catch {}
+}
+
+function smoothScrollTo(target = 0, opts = {}) {
+  if (state.lenis) {
+    try {
+      state.lenis.scrollTo(target, { duration: 0.65, ...opts });
+      return;
+    } catch {}
+  }
+  if (typeof target === 'number') {
+    window.scrollTo({ top: target, behavior: 'smooth' });
+  } else if (target && typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -165,6 +218,7 @@ function handleSessionExpired() {
   state.email = '';
   state.telegramLinked = false;
   if ($('tg-code-box')) $('tg-code-box').hidden = true;
+  pauseLenis();
   $('app-screen').hidden = true;
   $('login-screen').hidden = false;
   $('loading-overlay').classList.add('is-hidden');
@@ -288,8 +342,7 @@ async function switchSection(sectionId) {
       btn.removeAttribute('aria-current');
     }
   });
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-
+  smoothScrollTo(0, { immediate: !isDifferent });
   if (!isDifferent) return;
 
   const token = ++state.navToken;
@@ -311,6 +364,7 @@ async function switchSection(sectionId) {
   } else if (sectionId === 'sec-subscriptions') {
     renderSubscriptions();
   }
+  requestAnimationFrame(() => state.lenis?.resize());
 }
 
 function applySessionData(data) {
@@ -430,6 +484,8 @@ async function enterAuthenticatedApp() {
   resetDefaultDates();
   await cargarDatos();
   $('loading-overlay').classList.add('is-hidden');
+  initLenis();
+  resumeLenis();
   initWebSocket();
 }
 
@@ -549,6 +605,7 @@ async function cargarDatos(opts = {}) {
     renderTrash();
     renderDebtsAndReminders();
     renderSubscriptions();
+    requestAnimationFrame(() => state.lenis?.resize());
   } catch (err) {
     if (err.message !== 'Sesión expirada.') {
       console.error('Error cargando datos:', err);
@@ -875,7 +932,7 @@ function startEditTransaction(tx) {
   $('categoria').value = tx.categoria || 'Otros';
   $('fecha').value = tx.fecha || fechaHoyLima();
   $('descripcion').value = tx.descripcion || '';
-  $('finance-form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  smoothScrollTo($('finance-form-card'), { offset: -92 });
 }
 
 function cancelEditTransaction() {
@@ -1365,6 +1422,7 @@ function bindDropZone(zoneId, inputId, isSheet) {
 function openQuickSheet() {
   const backdrop = $('quick-sheet-backdrop');
   $('quick-fecha').value = fechaHoyLima();
+  pauseLenis();
   backdrop.hidden = false;
   requestAnimationFrame(() => backdrop.classList.add('is-open'));
 }
@@ -1374,6 +1432,7 @@ function closeQuickSheet() {
   backdrop.classList.remove('is-open');
   setTimeout(() => {
     backdrop.hidden = true;
+    resumeLenis();
   }, 260);
 }
 

@@ -18,7 +18,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
-    <link rel="stylesheet" href="/static/styles.css?v=5">
+    <link rel="stylesheet" href="/static/styles.css?v=6">
 
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
 </head>
@@ -226,7 +226,7 @@
                             <h2><i class="fa-solid fa-clock"></i> Últimos movimientos</h2>
                             <button type="button" class="btn btn-secondary btn-sm" id="btn-view-all-tx">Ver todos</button>
                         </div>
-                        <div class="items-list" id="recent-transactions-container" style="max-height: 360px;"></div>
+                        <div class="items-list" id="recent-transactions-container" data-lenis-prevent style="max-height: 360px;"></div>
                     </div>
                 </section>
 
@@ -366,7 +366,7 @@
                                 </button>
                             </div>
 
-                            <div class="items-list" id="transactions-container"></div>
+                            <div class="items-list" id="transactions-container" data-lenis-prevent></div>
                         </div>
                     </div>
 
@@ -375,7 +375,7 @@
                             <h2><i class="fa-solid fa-trash-arrow-up"></i> Papelera de movimientos</h2>
                             <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-trash">Ver papelera</button>
                         </div>
-                        <div class="items-list" id="deleted-container" hidden></div>
+                        <div class="items-list" id="deleted-container" data-lenis-prevent hidden></div>
                     </div>
                 </section>
 
@@ -414,7 +414,7 @@
                             </form>
 
                             <div class="divider-top">
-                                <div class="items-list" id="debts-container" style="max-height: 300px;"></div>
+                                <div class="items-list" id="debts-container" data-lenis-prevent style="max-height: 300px;"></div>
                             </div>
                         </div>
 
@@ -443,7 +443,7 @@
                             </form>
 
                             <div class="divider-top">
-                                <div class="items-list" id="reminders-container" style="max-height: 300px;"></div>
+                                <div class="items-list" id="reminders-container" data-lenis-prevent style="max-height: 300px;"></div>
                             </div>
                         </div>
                     </div>
@@ -584,7 +584,7 @@
                                     <option value="cancelled">Canceladas</option>
                                 </select>
                             </div>
-                            <div class="items-list" id="subscriptions-container" style="max-height: 660px;"></div>
+                            <div class="items-list" id="subscriptions-container" data-lenis-prevent style="max-height: 660px;"></div>
                         </div>
                     </div>
 
@@ -595,7 +595,7 @@
                         <p id="subscription-payment-history-hint" class="helper-note" style="margin-top:0; margin-bottom:0.75rem;">
                             Selecciona «Historial» en una suscripción para ver sus pagos registrados.
                         </p>
-                        <div class="items-list" id="subscription-payments-container"></div>
+                        <div class="items-list" id="subscription-payments-container" data-lenis-prevent></div>
                     </div>
                 </section>
 
@@ -679,8 +679,8 @@
     </div>
 
     <!-- iOS Quick-Add Bottom Sheet Modal -->
-    <div id="quick-sheet-backdrop" class="sheet-backdrop" hidden>
-        <div class="ios-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div id="quick-sheet-backdrop" class="sheet-backdrop" data-lenis-prevent hidden>
+        <div class="ios-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" data-lenis-prevent>
             <div class="sheet-grabber" aria-hidden="true"></div>
             <div class="sheet-header">
                 <h2 id="sheet-title">Registro rápido</h2>
@@ -771,6 +771,7 @@
         </div>
     </div>
 
-    <script type="module" src="/static/app.js?v=5"></script>
+    <script src="/static/vendor/lenis.min.js?v=6" defer></script>
+    <script type="module" src="/static/app.js?v=6"></script>
 </body>
 </html>

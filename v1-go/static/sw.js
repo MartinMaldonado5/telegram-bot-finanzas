@@ -1,7 +1,8 @@
-const CACHE_NAME = 'finanzas-ios-shell-v5';
+const CACHE_NAME = 'finanzas-ios-shell-v6';
 const SHELL_ASSETS = [
-  '/static/styles.css?v=5',
-  '/static/app.js?v=5',
+  '/static/vendor/lenis.min.js?v=6',
+  '/static/styles.css?v=6',
+  '/static/app.js?v=6',
   '/manifest.webmanifest',
   '/icon-192.png',
   '/apple-touch-icon.png'
