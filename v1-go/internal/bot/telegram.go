@@ -756,7 +756,7 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 
 	if rawText != "" && !hasPhoto && !hasDoc && !hasVoice {
 		fields := strings.Fields(rawText)
-		cmd := strings.ToLower(fields[0])
+		cmd := strings.SplitN(strings.ToLower(fields[0]), "@", 2)[0]
 		if strings.HasPrefix(cmd, "/vincular") {
 			codeArg := ""
 			if len(fields) > 1 {
@@ -808,7 +808,11 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 	}
 
 	if rawText != "" && !hasPhoto && !hasDoc && !hasVoice {
-		cmd := strings.ToLower(strings.Fields(rawText)[0])
+		cmd := strings.SplitN(strings.ToLower(strings.Fields(rawText)[0]), "@", 2)[0]
+		if cmd == "/" || cmd == "/menu" {
+			EnviarMensajeTelegram(s, client, chatID, "🇵🇪 *Menú rápido de @MistikitoBot*\nElige una consulta instantánea (no consume cuota IA):", construirMenuRapidoPeru())
+			return
+		}
 		if cmd == "/desvincular" {
 			if uid, ok := services.UnlinkTelegramByChatID(db, chatID); ok {
 				ws.BroadcastToUser(uid, "account_updated", map[string]any{"telegram_linked": false})
@@ -831,10 +835,6 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			if r, err := services.ObtenerResumenGeneral(db, user.ID); err == nil {
 				EnviarMensajeTelegram(s, client, chatID, fmt.Sprintf("💼 *Resumen actual (%s)*\n• Ingresos: *S/ %.2f*\n• Egresos: *S/ %.2f*\n• Balance Neto: *S/ %.2f*", user.DisplayName, r["total_ingresos"], r["total_egresos"], r["balance_neto"]), construirMenuRapidoPeru())
 			}
-			return
-		}
-		if cmd == "/menu" {
-			EnviarMensajeTelegram(s, client, chatID, "🇵🇪 *Menú rápido de @MistikitoBot*\nElige una consulta instantánea (no consume cuota IA):", construirMenuRapidoPeru())
 			return
 		}
 		if cmd == "/quincena" || cmd == "/hormiga" || cmd == "/deudas" || cmd == "/presupuestos" || cmd == "/metas" || cmd == "/tarjetas" {
@@ -1079,12 +1079,49 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 	responderStatusOEnviar(s, client, chatID, statusMsgID, prefixVoz+reply, nil)
 }
 
+func RegistrarComandosTelegram(s config.Settings, client *http.Client) {
+	if !s.TelegramConfigured() {
+		return
+	}
+	commands := []map[string]string{
+		{"command": "menu", "description": "Abrir menú rápido con botones"},
+		{"command": "balance", "description": "Ver ingresos, egresos y saldo neto"},
+		{"command": "quincena", "description": "Balance de la quincena actual"},
+		{"command": "hormiga", "description": "Radar de gastos hormiga (<= S/ 20)"},
+		{"command": "deudas", "description": "Ver deudas y balance neto con amigos"},
+		{"command": "presupuestos", "description": "Ver avance de tus topes de gasto"},
+		{"command": "metas", "description": "Ver metas de ahorro y juntas"},
+		{"command": "tarjetas", "description": "Ver fechas de pago y cuotas de tarjetas"},
+		{"command": "grati", "description": "Calcular reparto de Grati o CTS (ej: /grati 2500)"},
+		{"command": "cuota", "description": "Ver tus consultas IA disponibles hoy"},
+		{"command": "vincular", "description": "Vincular cuenta web (/vincular CODIGO)"},
+		{"command": "desvincular", "description": "Desvincular tu cuenta de Telegram"},
+		{"command": "ayuda", "description": "Ver guía rápida de uso"},
+	}
+	b, _ := json.Marshal(map[string]any{"commands": commands})
+	if resp, err := client.Post(s.TelegramAPIURL()+"/setMyCommands", "application/json", bytes.NewReader(b)); err == nil {
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode == 200 {
+			log.Printf("Comandos de Telegram registrados (%d comandos).", len(commands))
+		} else {
+			log.Printf("Error registrando comandos Telegram HTTP %d: %s", resp.StatusCode, string(raw))
+		}
+	}
+	mb, _ := json.Marshal(map[string]any{"menu_button": map[string]string{"type": "commands"}})
+	if resp, err := client.Post(s.TelegramAPIURL()+"/setChatMenuButton", "application/json", bytes.NewReader(mb)); err == nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+}
+
 func RunTelegramPolling(ctx context.Context, s config.Settings, db *sql.DB, client *http.Client, cache *services.CurrencyCache, ws *services.WsManager) {
 	if !s.TelegramConfigured() {
 		log.Println("Polling de Telegram omitido: falta TELEGRAM_BOT_TOKEN en .env")
 		return
 	}
 	_, _ = client.Post(s.TelegramAPIURL()+"/deleteWebhook", "application/json", strings.NewReader(`{"drop_pending_updates":false}`))
+	RegistrarComandosTelegram(s, client)
 	log.Println("Telegram Long Polling iniciado (Go).")
 	var offset int64 = 0
 	var wg sync.WaitGroup
