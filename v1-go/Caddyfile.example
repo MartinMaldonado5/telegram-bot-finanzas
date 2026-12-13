@@ -1,0 +1,14 @@
+# Reemplaza finanzas.tudominio.com por tu dominio apuntando a la IP pública del VPS.
+finanzas.tudominio.com {
+	encode gzip zstd
+
+	@ws {
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+
+	reverse_proxy finanzas-bot:8001 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+	}
+}

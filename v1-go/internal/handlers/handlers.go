@@ -89,6 +89,12 @@ func (s *Server) Routes() http.Handler {
 
 	r.Get("/", s.index)
 	r.Get("/favicon.ico", s.favicon)
+	r.Get("/apple-touch-icon.png", s.iconHandler(180))
+	r.Get("/icon-192.png", s.iconHandler(192))
+	r.Get("/icon-512.png", s.iconHandler(512))
+	r.Get("/manifest.webmanifest", s.manifest)
+	r.Get("/sw.js", s.serviceWorker)
+	r.Get("/static/*", s.staticAsset)
 	r.Get("/health", s.health)
 
 	r.Get("/auth/me", s.authMe)
@@ -133,6 +139,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write(b)
 }
 

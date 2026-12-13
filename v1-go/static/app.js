@@ -1,0 +1,1424 @@
+const CATEGORY_ICONS = {
+  Comida: 'fa-utensils',
+  Transporte: 'fa-car-side',
+  Hogar: 'fa-house',
+  Entretenimiento: 'fa-film',
+  Sueldo: 'fa-briefcase',
+  Otros: 'fa-layer-group',
+};
+
+const UNIT_LABELS = {
+  day: ['día', 'días'],
+  week: ['semana', 'semanas'],
+  month: ['mes', 'meses'],
+  year: ['año', 'años'],
+};
+
+const state = {
+  authEnabled: false,
+  username: 'Usuario',
+  monthScope: 'all',
+  editTransactionId: null,
+  editSubscriptionId: null,
+  selectedSubHistoryId: null,
+  trashVisible: false,
+  transactions: [],
+  deletedTransactions: [],
+  debts: [],
+  reminders: [],
+  subscriptions: [],
+  subscriptionSummary: null,
+  ws: null,
+  wsReconnectDelay: 1500,
+  charts: { bar: null, line: null },
+};
+
+const $ = (id) => document.getElementById(id);
+
+function el(tag, attrs = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null) continue;
+    if (k === 'className') {
+      node.className = v;
+    } else if (k === 'textContent') {
+      node.textContent = v;
+    } else if (k === 'dataset') {
+      Object.assign(node.dataset, v);
+    } else if (k.startsWith('on') && typeof v === 'function') {
+      node.addEventListener(k.slice(2).toLowerCase(), v);
+    } else {
+      node.setAttribute(k, String(v));
+    }
+  }
+  const list = Array.isArray(children) ? children : [children];
+  for (const child of list) {
+    if (child === undefined || child === null) continue;
+    node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+  }
+  return node;
+}
+
+function clearNode(node) {
+  while (node.firstChild) {
+    node.removeChild(node.firstChild);
+  }
+}
+
+function fechaHoyLima() {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Lima',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  return formatter.format(new Date());
+}
+
+function currencySymbol(code) {
+  const c = String(code || 'PEN').toUpperCase();
+  if (c === 'USD') return '$';
+  if (c === 'EUR') return '€';
+  return 'S/';
+}
+
+function fmtMoney(amount, currency = 'PEN') {
+  const num = Number(amount || 0);
+  const formatted = num.toLocaleString('es-PE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return `${currencySymbol(currency)} ${formatted}`;
+}
+
+function formatTotalsMap(totalsObj) {
+  if (!totalsObj || typeof totalsObj !== 'object') return '—';
+  const entries = Object.entries(totalsObj).filter(([, val]) => Number(val) > 0);
+  if (entries.length === 0) return 'S/ 0.00';
+  return entries.map(([curr, val]) => fmtMoney(val, curr)).join(' + ');
+}
+
+function showToast(message, type = 'info') {
+  const container = $('toast-container');
+  const iconMap = {
+    success: 'fa-circle-check',
+    error: 'fa-circle-xmark',
+    warning: 'fa-triangle-exclamation',
+    info: 'fa-circle-info',
+  };
+  const toast = el('div', { className: `toast toast-${type}` }, [
+    el('i', { className: `fa-solid ${iconMap[type] || iconMap.info} toast-icon`, 'aria-hidden': 'true' }),
+    el('span', { textContent: String(message) }),
+  ]);
+  container.appendChild(toast);
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transform = 'translateY(-10px) scale(0.96)';
+    toast.style.transition = 'opacity 0.22s ease, transform 0.22s ease';
+    setTimeout(() => toast.remove(), 230);
+  }, 3400);
+}
+
+async function apiFetch(url, options = {}) {
+  const opts = {
+    credentials: 'same-origin',
+    ...options,
+  };
+  const resp = await fetch(url, opts);
+  if (resp.status === 401 && state.authEnabled) {
+    handleSessionExpired();
+    throw new Error('Sesión expirada.');
+  }
+  return resp;
+}
+
+async function parseErrorDetail(resp, fallback) {
+  try {
+    const data = await resp.json();
+    return data.detail || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function handleSessionExpired() {
+  if (state.ws) {
+    try {
+      state.ws.close();
+    } catch {}
+    state.ws = null;
+  }
+  $('app-screen').hidden = true;
+  $('login-screen').hidden = false;
+  $('loading-overlay').classList.add('is-hidden');
+}
+
+function setupSegmented(containerId, hiddenInputId, onChange) {
+  const root = $(containerId);
+  if (!root) return;
+  const hidden = hiddenInputId ? $(hiddenInputId) : null;
+  root.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.seg-btn');
+    if (!btn) return;
+    root.querySelectorAll('.seg-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    const val = btn.dataset.value ?? btn.dataset.month ?? btn.dataset.mode ?? '';
+    if (hidden) hidden.value = val;
+    if (onChange) onChange(val, btn);
+  });
+}
+
+function setSegmentedValue(containerId, attr, val, hiddenInputId) {
+  const root = $(containerId);
+  if (!root) return;
+  root.querySelectorAll('.seg-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset[attr] === val);
+  });
+  if (hiddenInputId && $(hiddenInputId)) {
+    $(hiddenInputId).value = val;
+  }
+}
+
+function switchSection(sectionId) {
+  document.querySelectorAll('.app-section').forEach((sec) => {
+    sec.classList.toggle('active', sec.id === sectionId);
+  });
+  document.querySelectorAll('.sidebar-menu-btn').forEach((btn) => {
+    const active = btn.dataset.section === sectionId;
+    btn.classList.toggle('active', active);
+    if (active) {
+      btn.setAttribute('aria-current', 'page');
+      $('page-title').textContent = btn.dataset.title || 'Finanzas';
+      $('page-kicker').textContent = btn.dataset.kicker || 'Panel';
+    } else {
+      btn.removeAttribute('aria-current');
+    }
+  });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (sectionId === 'sec-dashboard') {
+    setTimeout(renderCharts, 40);
+  }
+}
+
+/* ===========================
+   AUTHENTICATION
+   =========================== */
+async function checkAuthAndBoot() {
+  try {
+    const resp = await fetch('/auth/me', { credentials: 'same-origin' });
+    const data = await resp.json();
+    state.authEnabled = Boolean(data.auth_enabled);
+    state.username = data.username || 'Usuario';
+    $('sidebar-user-label').textContent = `${state.username} · Go`;
+
+    $('btn-web-logout-desktop').hidden = !state.authEnabled;
+    $('btn-web-logout-mobile').hidden = !state.authEnabled;
+
+    if (state.authEnabled && !data.authenticated) {
+      $('app-screen').hidden = true;
+      $('login-screen').hidden = false;
+      $('loading-overlay').classList.add('is-hidden');
+      $('login-username').focus();
+      return;
+    }
+    await enterAuthenticatedApp();
+  } catch {
+    $('loading-overlay').classList.add('is-hidden');
+    showToast('No se pudo conectar con el servidor.', 'error');
+  }
+}
+
+async function enterAuthenticatedApp() {
+  $('login-screen').hidden = true;
+  $('app-screen').hidden = false;
+  resetDefaultDates();
+  await cargarDatos();
+  initWebSocket();
+  $('loading-overlay').classList.add('is-hidden');
+}
+
+function resetDefaultDates() {
+  const hoy = fechaHoyLima();
+  if (!$('fecha').value) $('fecha').value = hoy;
+  if (!$('quick-fecha').value) $('quick-fecha').value = hoy;
+  if (!$('rem-fecha').value) $('rem-fecha').value = hoy;
+  if (!$('subscription-start-date').value) $('subscription-start-date').value = hoy;
+  if (!$('subscription-next-due').value) $('subscription-next-due').value = hoy;
+}
+
+/* ===========================
+   WEBSOCKET REAL-TIME SYNC
+   =========================== */
+function updateWsBadge(status) {
+  const pill = $('ws-status');
+  const txt = $('ws-status-text');
+  pill.classList.remove('connected', 'disconnected');
+  if (status === 'connected') {
+    pill.classList.add('connected');
+    txt.textContent = 'En vivo';
+    pill.setAttribute('aria-label', 'Conectado en tiempo real');
+  } else if (status === 'disconnected') {
+    pill.classList.add('disconnected');
+    txt.textContent = 'Sin conexión';
+    pill.setAttribute('aria-label', 'Desconectado, reintentando');
+  } else {
+    txt.textContent = 'Conectando';
+    pill.setAttribute('aria-label', 'Conectando al servidor');
+  }
+}
+
+function initWebSocket() {
+  if (state.ws) {
+    try {
+      state.ws.close();
+    } catch {}
+  }
+  updateWsBadge('connecting');
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${proto}//${location.host}/ws`);
+  state.ws = ws;
+
+  ws.onopen = () => {
+    state.wsReconnectDelay = 1500;
+    updateWsBadge('connected');
+  };
+
+  ws.onmessage = (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      if (
+        msg.event === 'transactions_updated' ||
+        msg.event === 'deleted_transactions_updated' ||
+        msg.event === 'debts_updated' ||
+        msg.event === 'reminders_updated' ||
+        msg.event === 'subscriptions_updated'
+      ) {
+        cargarDatos();
+      }
+    } catch {}
+  };
+
+  ws.onclose = (ev) => {
+    if (ev.code === 1008) {
+      handleSessionExpired();
+      return;
+    }
+    updateWsBadge('disconnected');
+    const delay = state.wsReconnectDelay;
+    state.wsReconnectDelay = Math.min(15000, Math.round(state.wsReconnectDelay * 1.5));
+    setTimeout(() => {
+      if (!$('app-screen').hidden) initWebSocket();
+    }, delay);
+  };
+}
+
+/* ===========================
+   DATA LOADING & DASHBOARD
+   =========================== */
+async function cargarDatos() {
+  try {
+    const [txResp, resResp, debtsResp, remResp, subsResp, subSumResp, delResp] = await Promise.all([
+      apiFetch('/transacciones?limit=500'),
+      apiFetch('/resumen'),
+      apiFetch('/deudas'),
+      apiFetch('/recordatorios'),
+      apiFetch('/suscripciones'),
+      apiFetch('/suscripciones/resumen'),
+      apiFetch('/transacciones/eliminadas?limit=200'),
+    ]);
+
+    state.transactions = txResp.ok ? await txResp.json() : [];
+    const resumenGlobal = resResp.ok ? await resResp.json() : { total_ingresos: 0, total_egresos: 0, balance_neto: 0 };
+    state.debts = debtsResp.ok ? await debtsResp.json() : [];
+    state.reminders = remResp.ok ? await remResp.json() : [];
+    state.subscriptions = subsResp.ok ? await subsResp.json() : [];
+    state.subscriptionSummary = subSumResp.ok ? await subSumResp.json() : null;
+    state.deletedTransactions = delResp.ok ? await delResp.json() : [];
+
+    renderDashboard(resumenGlobal);
+    renderTransactions();
+    renderTrash();
+    renderDebtsAndReminders();
+    renderSubscriptions();
+  } catch (err) {
+    if (err.message !== 'Sesión expirada.') {
+      console.error('Error cargando datos:', err);
+    }
+  }
+}
+
+function getScopedTransactions() {
+  const hoyStr = fechaHoyLima();
+  const [yr, mo] = hoyStr.split('-').map(Number);
+  const thisMonthPrefix = `${yr}-${String(mo).padStart(2, '0')}`;
+  const prevDate = new Date(yr, mo - 2, 1);
+  const lastMonthPrefix = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+
+  if (state.monthScope === 'this_month') {
+    return state.transactions.filter((t) => String(t.fecha || '').startsWith(thisMonthPrefix));
+  }
+  if (state.monthScope === 'last_month') {
+    return state.transactions.filter((t) => String(t.fecha || '').startsWith(lastMonthPrefix));
+  }
+  return state.transactions;
+}
+
+function renderDashboard(resumenGlobal) {
+  const scoped = getScopedTransactions();
+  let ingresos = 0;
+  let egresos = 0;
+  let balance = 0;
+
+  if (state.monthScope === 'all' && resumenGlobal && state.transactions.length < 500) {
+    ingresos = Number(resumenGlobal.total_ingresos || 0);
+    egresos = Number(resumenGlobal.total_egresos || 0);
+    balance = Number(resumenGlobal.balance_neto || 0);
+  } else {
+    for (const tx of scoped) {
+      const m = Number(tx.monto || 0);
+      if (tx.tipo === 'ingreso') ingresos += m;
+      else egresos += m;
+    }
+    balance = ingresos - egresos;
+  }
+
+  if (state.monthScope === 'all' && resumenGlobal) {
+    ingresos = Number(resumenGlobal.total_ingresos ?? ingresos);
+    egresos = Number(resumenGlobal.total_egresos ?? egresos);
+    balance = Number(resumenGlobal.balance_neto ?? balance);
+  }
+
+  const balEl = $('sum-balance');
+  balEl.textContent = fmtMoney(balance, 'PEN');
+  balEl.classList.remove('positive', 'negative');
+  if (balance > 0) balEl.classList.add('positive');
+  else if (balance < 0) balEl.classList.add('negative');
+
+  $('sum-ingresos').textContent = fmtMoney(ingresos, 'PEN');
+  $('sum-egresos').textContent = fmtMoney(egresos, 'PEN');
+  $('sum-balance-sub').textContent =
+    state.monthScope === 'all' ? 'Saldo consolidado histórico' :
+    state.monthScope === 'this_month' ? 'Balance del mes actual' : 'Balance del mes anterior';
+
+  renderAlerts();
+  renderCharts();
+  renderRecentPreview(scoped.slice(0, 6));
+}
+
+function renderAlerts() {
+  const box = $('alert-container');
+  clearNode(box);
+  const hoy = fechaHoyLima();
+
+  const dueSubs = state.subscriptions.filter((s) => s.status === 'active' && String(s.next_due || '') <= hoy);
+  for (const s of dueSubs) {
+    box.appendChild(
+      el('div', { className: 'alert-banner' }, [
+        el('i', { className: 'fa-solid fa-arrows-rotate', style: 'margin-top:2px;' }),
+        el('div', {}, [
+          el('strong', { textContent: `${s.service_name}: ` }),
+          el('span', { textContent: `cobro pendiente (${fmtMoney(s.amount, s.currency)}) programado el ${s.next_due}.` }),
+        ]),
+      ])
+    );
+  }
+
+  const dueReminders = state.reminders.filter((r) => String(r.fecha || '') <= hoy);
+  for (const r of dueReminders) {
+    box.appendChild(
+      el('div', { className: 'alert-banner' }, [
+        el('i', { className: 'fa-solid fa-bell', style: 'margin-top:2px;' }),
+        el('div', {}, [
+          el('strong', { textContent: `${r.titulo}: ` }),
+          el('span', { textContent: `vence el ${r.fecha}${r.descripcion ? ` — ${r.descripcion}` : ''}.` }),
+        ]),
+      ])
+    );
+  }
+}
+
+function renderCharts() {
+  if (typeof ApexCharts === 'undefined') return;
+  const scoped = getScopedTransactions();
+
+  // 1. Gastos por categoría (bar)
+  const catTotals = {};
+  for (const tx of scoped) {
+    if (tx.tipo !== 'egreso') continue;
+    const cat = tx.categoria || 'Otros';
+    catTotals[cat] = (catTotals[cat] || 0) + Number(tx.monto || 0);
+  }
+  const cats = Object.keys(catTotals);
+  const vals = cats.map((c) => Number(catTotals[c].toFixed(2)));
+
+  const barTarget = $('bar-chart');
+  if (cats.length === 0) {
+    if (state.charts.bar) {
+      state.charts.bar.destroy();
+      state.charts.bar = null;
+    }
+    clearNode(barTarget);
+    barTarget.appendChild(
+      el('div', { className: 'empty-state' }, [
+        el('i', { className: 'fa-solid fa-chart-column' }),
+        el('span', { textContent: 'Sin egresos en este periodo.' }),
+      ])
+    );
+  } else {
+    if (state.charts.bar) state.charts.bar.destroy();
+    clearNode(barTarget);
+    state.charts.bar = new ApexCharts(barTarget, {
+      chart: {
+        type: 'bar',
+        height: 270,
+        toolbar: { show: false },
+        background: 'transparent',
+        fontFamily: 'inherit',
+      },
+      theme: { mode: 'dark' },
+      colors: ['#8b5cf6'],
+      plotOptions: {
+        bar: { borderRadius: 8, columnWidth: '48%' },
+      },
+      dataLabels: { enabled: false },
+      grid: { borderColor: 'rgba(255,255,255,0.07)' },
+      xaxis: { categories: cats, labels: { style: { colors: '#94a3b8' } } },
+      yaxis: { labels: { style: { colors: '#94a3b8' }, formatter: (v) => `S/ ${Math.round(v)}` } },
+      series: [{ name: 'Egresos (S/)', data: vals }],
+      tooltip: { theme: 'dark', y: { formatter: (v) => fmtMoney(v, 'PEN') } },
+    });
+    state.charts.bar.render();
+  }
+
+  // 2. Evolución diaria (area)
+  const byDay = {};
+  for (const tx of scoped) {
+    const d = tx.fecha || '';
+    if (!d) continue;
+    if (!byDay[d]) byDay[d] = { ingreso: 0, egreso: 0 };
+    if (tx.tipo === 'ingreso') byDay[d].ingreso += Number(tx.monto || 0);
+    else byDay[d].egreso += Number(tx.monto || 0);
+  }
+  const days = Object.keys(byDay).sort();
+  const lineTarget = $('line-chart');
+  if (days.length === 0) {
+    if (state.charts.line) {
+      state.charts.line.destroy();
+      state.charts.line = null;
+    }
+    clearNode(lineTarget);
+    lineTarget.appendChild(
+      el('div', { className: 'empty-state' }, [
+        el('i', { className: 'fa-solid fa-wave-square' }),
+        el('span', { textContent: 'Aún no hay movimientos para graficar.' }),
+      ])
+    );
+  } else {
+    if (state.charts.line) state.charts.line.destroy();
+    clearNode(lineTarget);
+    state.charts.line = new ApexCharts(lineTarget, {
+      chart: {
+        type: 'area',
+        height: 270,
+        toolbar: { show: false },
+        background: 'transparent',
+        fontFamily: 'inherit',
+      },
+      theme: { mode: 'dark' },
+      colors: ['#30d158', '#ff453a'],
+      stroke: { curve: 'smooth', width: 2.5 },
+      fill: { type: 'gradient', gradient: { opacityFrom: 0.32, opacityTo: 0.02 } },
+      dataLabels: { enabled: false },
+      grid: { borderColor: 'rgba(255,255,255,0.07)' },
+      xaxis: { categories: days.map((d) => d.slice(5)), labels: { style: { colors: '#94a3b8' } } },
+      yaxis: { labels: { style: { colors: '#94a3b8' }, formatter: (v) => `S/ ${Math.round(v)}` } },
+      series: [
+        { name: 'Ingresos', data: days.map((d) => Number(byDay[d].ingreso.toFixed(2))) },
+        { name: 'Egresos', data: days.map((d) => Number(byDay[d].egreso.toFixed(2))) },
+      ],
+      tooltip: { theme: 'dark', y: { formatter: (v) => fmtMoney(v, 'PEN') } },
+    });
+    state.charts.line.render();
+  }
+}
+
+function buildTransactionRow(tx, compact = false) {
+  const isIngreso = tx.tipo === 'ingreso';
+  const iconCls = CATEGORY_ICONS[tx.categoria] || 'fa-receipt';
+  const desc = tx.descripcion || tx.categoria || 'Movimiento';
+  const sign = isIngreso ? '+' : '-';
+
+  const actions = [];
+  if (!compact) {
+    actions.push(
+      el('button', {
+        type: 'button',
+        className: 'icon-action-btn',
+        title: 'Editar',
+        'aria-label': 'Editar movimiento',
+        onClick: () => startEditTransaction(tx),
+      }, el('i', { className: 'fa-solid fa-pen' }))
+    );
+    actions.push(
+      el('button', {
+        type: 'button',
+        className: 'icon-action-btn danger',
+        title: 'Mover a papelera',
+        'aria-label': 'Eliminar movimiento',
+        onClick: () => deleteTransaction(tx.id),
+      }, el('i', { className: 'fa-solid fa-trash' }))
+    );
+  }
+
+  return el('article', { className: 'list-row' }, [
+    el('div', { className: 'list-row-left' }, [
+      el('div', { className: `cat-avatar ${tx.tipo}` }, el('i', { className: `fa-solid ${iconCls}` })),
+      el('div', { className: 'row-text' }, [
+        el('div', { className: 'row-title', textContent: desc }),
+        el('div', { className: 'row-meta' }, [
+          el('span', { textContent: tx.categoria || 'Otros' }),
+          el('span', { textContent: '•' }),
+          el('span', { className: 'tabular', textContent: tx.fecha || '' }),
+          tx.moneda && tx.moneda !== 'PEN' ? el('span', { className: 'pill-badge soon', textContent: tx.moneda }) : null,
+        ]),
+      ]),
+    ]),
+    el('div', { className: 'row-right' }, [
+      el('div', { className: `tx-amount tabular ${tx.tipo}`, textContent: `${sign}${fmtMoney(tx.monto, 'PEN')}` }),
+      ...actions,
+    ]),
+  ]);
+}
+
+function renderRecentPreview(items) {
+  const container = $('recent-transactions-container');
+  clearNode(container);
+  if (!items || items.length === 0) {
+    container.appendChild(
+      el('div', { className: 'empty-state' }, [
+        el('i', { className: 'fa-solid fa-receipt' }),
+        el('span', { textContent: 'Aún no hay movimientos registrados.' }),
+      ])
+    );
+    return;
+  }
+  for (const tx of items) {
+    container.appendChild(buildTransactionRow(tx, true));
+  }
+}
+
+/* ===========================
+   TRANSACTIONS & TRASH
+   =========================== */
+function getFilteredTransactions() {
+  const q = $('search-q').value.trim().toLowerCase();
+  const tipo = $('filter-tipo').value;
+  const cat = $('filter-cat').value;
+  const mon = $('filter-moneda').value;
+
+  return state.transactions.filter((tx) => {
+    if (tipo && tx.tipo !== tipo) return false;
+    if (cat && tx.categoria !== cat) return false;
+    if (mon && String(tx.moneda || 'PEN').toUpperCase() !== mon) return false;
+    if (q) {
+      const hay = `${tx.descripcion || ''} ${tx.categoria || ''} ${tx.fecha || ''} ${tx.monto || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function renderTransactions() {
+  const list = getFilteredTransactions();
+  const container = $('transactions-container');
+  clearNode(container);
+  if (list.length === 0) {
+    container.appendChild(
+      el('div', { className: 'empty-state' }, [
+        el('i', { className: 'fa-solid fa-filter-circle-xmark' }),
+        el('span', { textContent: 'No hay movimientos con los filtros seleccionados.' }),
+      ])
+    );
+    return;
+  }
+  for (const tx of list) {
+    container.appendChild(buildTransactionRow(tx, false));
+  }
+}
+
+function startEditTransaction(tx) {
+  state.editTransactionId = tx.id;
+  switchSection('sec-transactions');
+  $('form-title').textContent = 'Editar Transacción';
+  $('btn-tx-submit-label').textContent = 'Actualizar movimiento';
+  $('btn-tx-cancel-edit').hidden = false;
+
+  setSegmentedValue('tx-type-seg', 'value', tx.tipo, 'tipo');
+  $('monto').value = Number(tx.monto || 0).toFixed(2);
+  $('moneda').value = 'PEN';
+  $('categoria').value = tx.categoria || 'Otros';
+  $('fecha').value = tx.fecha || fechaHoyLima();
+  $('descripcion').value = tx.descripcion || '';
+  $('finance-form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function cancelEditTransaction() {
+  state.editTransactionId = null;
+  $('finance-form').reset();
+  setSegmentedValue('tx-type-seg', 'value', 'egreso', 'tipo');
+  $('moneda').value = 'PEN';
+  $('categoria').value = 'Otros';
+  $('fecha').value = fechaHoyLima();
+  $('form-title').textContent = 'Nueva Transacción';
+  $('btn-tx-submit-label').textContent = 'Guardar movimiento';
+  $('btn-tx-cancel-edit').hidden = true;
+}
+
+async function deleteTransaction(id) {
+  try {
+    const resp = await apiFetch(`/transacciones/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!resp.ok) {
+      showToast(await parseErrorDetail(resp, 'No se pudo eliminar el movimiento.'), 'error');
+      return;
+    }
+    showToast('Movido a la papelera.', 'info');
+    await cargarDatos();
+  } catch {
+    showToast('Error al eliminar.', 'error');
+  }
+}
+
+function renderTrash() {
+  const container = $('deleted-container');
+  clearNode(container);
+  $('btn-toggle-trash').textContent = state.trashVisible
+    ? `Ocultar papelera (${state.deletedTransactions.length})`
+    : `Ver papelera (${state.deletedTransactions.length})`;
+
+  if (state.deletedTransactions.length === 0) {
+    container.appendChild(
+      el('div', { className: 'empty-state' }, [
+        el('i', { className: 'fa-solid fa-sparkles' }),
+        el('span', { textContent: 'La papelera está vacía.' }),
+      ])
+    );
+    return;
+  }
+
+  for (const tx of state.deletedTransactions) {
+    container.appendChild(
+      el('article', { className: 'list-row' }, [
+        el('div', { className: 'list-row-left' }, [
+          el('div', { className: `cat-avatar ${tx.tipo}` }, el('i', { className: 'fa-solid fa-trash-can' })),
+          el('div', { className: 'row-text' }, [
+            el('div', { className: 'row-title', textContent: tx.descripcion || tx.categoria || 'Eliminado' }),
+            el('div', { className: 'row-meta', textContent: `${tx.categoria} • ${tx.fecha}` }),
+          ]),
+        ]),
+        el('div', { className: 'row-right' }, [
+          el('span', { className: `tx-amount tabular ${tx.tipo}`, textContent: fmtMoney(tx.monto, 'PEN') }),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-secondary btn-sm',
+            onClick: () => restoreTransaction(tx.id),
+          }, [el('i', { className: 'fa-solid fa-rotate-left' }), 'Restaurar']),
+        ]),
+      ])
+    );
+  }
+}
+
+async function restoreTransaction(id) {
+  try {
+    const resp = await apiFetch(`/transacciones/eliminadas/${encodeURIComponent(id)}/restaurar`, { method: 'POST' });
+    if (!resp.ok) {
+      showToast(await parseErrorDetail(resp, 'No se pudo restaurar.'), 'error');
+      return;
+    }
+    showToast('Movimiento restaurado.', 'success');
+    await cargarDatos();
+  } catch {
+    showToast('Error al restaurar.', 'error');
+  }
+}
+
+function downloadExport(formato) {
+  const params = new URLSearchParams({ formato });
+  const q = $('search-q').value.trim();
+  const tipo = $('filter-tipo').value;
+  const cat = $('filter-cat').value;
+  const mon = $('filter-moneda').value;
+  if (q) params.set('q', q);
+  if (tipo) params.set('tipo', tipo);
+  if (cat) params.set('categoria', cat);
+  if (mon) params.set('moneda', mon);
+  window.location.href = `/transacciones/exportar?${params.toString()}`;
+}
+
+/* ===========================
+   DEBTS & REMINDERS
+   =========================== */
+function renderDebtsAndReminders() {
+  const dBox = $('debts-container');
+  clearNode(dBox);
+  if (state.debts.length === 0) {
+    dBox.appendChild(
+      el('div', { className: 'empty-state' }, [
+        el('i', { className: 'fa-solid fa-handshake' }),
+        el('span', { textContent: 'No hay deudas pendientes.' }),
+      ])
+    );
+  } else {
+    for (const d of state.debts) {
+      const esCobrar = d.tipo === 'me_deben';
+      dBox.appendChild(
+        el('article', { className: 'list-row' }, [
+          el('div', { className: 'list-row-left' }, [
+            el('div', { className: `cat-avatar ${esCobrar ? 'ingreso' : 'egreso'}` },
+              el('i', { className: `fa-solid ${esCobrar ? 'fa-hand-holding-dollar' : 'fa-money-bill-wave'}` })
+            ),
+            el('div', { className: 'row-text' }, [
+              el('div', { className: 'row-title', textContent: `${d.persona} (${esCobrar ? 'Me debe' : 'Le debo'})` }),
+              el('div', { className: 'row-meta', textContent: d.descripcion || 'Sin detalle' }),
+            ]),
+          ]),
+          el('div', { className: 'row-right' }, [
+            el('span', { className: `tx-amount tabular ${esCobrar ? 'ingreso' : 'egreso'}`, textContent: fmtMoney(d.monto, 'PEN') }),
+            el('button', {
+              type: 'button',
+              className: 'icon-action-btn success',
+              title: 'Marcar como pagada',
+              'aria-label': 'Saldar deuda',
+              onClick: async () => {
+                const r = await apiFetch(`/deudas/${encodeURIComponent(d.id)}`, { method: 'DELETE' });
+                if (r.ok) {
+                  showToast('Deuda saldada.', 'success');
+                  cargarDatos();
+                }
+              },
+            }, el('i', { className: 'fa-solid fa-check' })),
+          ]),
+        ])
+      );
+    }
+  }
+
+  const rBox = $('reminders-container');
+  clearNode(rBox);
+  if (state.reminders.length === 0) {
+    rBox.appendChild(
+      el('div', { className: 'empty-state' }, [
+        el('i', { className: 'fa-solid fa-bell-slash' }),
+        el('span', { textContent: 'Sin recordatorios activos.' }),
+      ])
+    );
+  } else {
+    for (const rem of state.reminders) {
+      rBox.appendChild(
+        el('article', { className: 'list-row' }, [
+          el('div', { className: 'list-row-left' }, [
+            el('div', { className: 'cat-avatar info' }, el('i', { className: 'fa-solid fa-bell' })),
+            el('div', { className: 'row-text' }, [
+              el('div', { className: 'row-title', textContent: rem.titulo }),
+              el('div', { className: 'row-meta' }, [
+                el('span', { className: 'tabular', textContent: rem.fecha }),
+                rem.descripcion ? el('span', { textContent: `• ${rem.descripcion}` }) : null,
+              ]),
+            ]),
+          ]),
+          el('button', {
+            type: 'button',
+            className: 'icon-action-btn success',
+            title: 'Marcar completado',
+            'aria-label': 'Completar recordatorio',
+            onClick: async () => {
+              const r = await apiFetch(`/recordatorios/${encodeURIComponent(rem.id)}`, { method: 'DELETE' });
+              if (r.ok) {
+                showToast('Recordatorio completado.', 'success');
+                cargarDatos();
+              }
+            },
+          }, el('i', { className: 'fa-solid fa-check' })),
+        ])
+      );
+    }
+  }
+}
+
+/* ===========================
+   SUBSCRIPTIONS
+   =========================== */
+function formatFrequency(interval, unit) {
+  const n = Number(interval || 1);
+  const pair = UNIT_LABELS[unit] || ['mes', 'meses'];
+  return n === 1 ? `Cada ${pair[0]}` : `Cada ${n} ${pair[1]}`;
+}
+
+function renderSubscriptions() {
+  const sum = state.subscriptionSummary;
+  if (sum) {
+    $('subscriptions-active-count').textContent = String(sum.active_count ?? 0);
+    $('subscriptions-monthly-total').textContent = formatTotalsMap(sum.monthly_totals);
+    $('subscriptions-annual-total').textContent = formatTotalsMap(sum.annual_totals);
+    $('subscriptions-upcoming-count').textContent = `${sum.upcoming_7_days ?? 0} / ${sum.upcoming_30_days ?? 0}`;
+  }
+
+  const filter = $('subscription-status-filter').value;
+  const list = state.subscriptions.filter((s) => filter === 'all' || s.status === filter);
+  const container = $('subscriptions-container');
+  clearNode(container);
+
+  if (list.length === 0) {
+    container.appendChild(
+      el('div', { className: 'empty-state' }, [
+        el('i', { className: 'fa-solid fa-arrows-rotate' }),
+        el('span', { textContent: 'No hay suscripciones en esta vista.' }),
+      ])
+    );
+    return;
+  }
+
+  const hoy = fechaHoyLima();
+  for (const s of list) {
+    const isActive = s.status === 'active';
+    const isOverdue = isActive && String(s.next_due || '') < hoy;
+    const statusMap = {
+      active: { label: isOverdue ? 'Atrasada' : 'Activa', cls: isOverdue ? 'overdue' : 'active' },
+      paused: { label: 'Pausada', cls: 'paused' },
+      cancelled: { label: 'Cancelada', cls: 'cancelled' },
+    };
+    const st = statusMap[s.status] || statusMap.cancelled;
+
+    const actionButtons = [];
+    if (isActive) {
+      actionButtons.push(
+        el('button', {
+          type: 'button',
+          className: 'btn btn-sm',
+          onClick: () => paySubscription(s),
+        }, [el('i', { className: 'fa-solid fa-check' }), 'Ya pagué'])
+      );
+    }
+    if (s.status !== 'cancelled') {
+      actionButtons.push(
+        el('button', {
+          type: 'button',
+          className: 'btn btn-secondary btn-sm',
+          onClick: () => changeSubscriptionStatus(s.id, isActive ? 'paused' : 'active'),
+        }, isActive ? 'Pausar' : 'Reanudar')
+      );
+      actionButtons.push(
+        el('button', {
+          type: 'button',
+          className: 'btn btn-secondary btn-sm',
+          onClick: () => startEditSubscription(s),
+        }, [el('i', { className: 'fa-solid fa-pen' }), 'Editar'])
+      );
+    }
+    actionButtons.push(
+      el('button', {
+        type: 'button',
+        className: 'btn btn-secondary btn-sm',
+        onClick: () => loadSubscriptionHistory(s),
+      }, 'Historial')
+    );
+    if (s.status !== 'cancelled') {
+      actionButtons.push(
+        el('button', {
+          type: 'button',
+          className: 'icon-action-btn danger',
+          title: 'Cancelar suscripción',
+          'aria-label': 'Cancelar suscripción',
+          onClick: () => changeSubscriptionStatus(s.id, 'cancelled'),
+        }, el('i', { className: 'fa-solid fa-ban' }))
+      );
+    }
+
+    container.appendChild(
+      el('article', { className: 'list-row sub-card' }, [
+        el('div', { className: 'sub-card-top' }, [
+          el('div', { className: 'row-text' }, [
+            el('div', { className: 'row-title' }, [
+              document.createTextNode(`${s.service_name}${s.plan_name ? ` · ${s.plan_name}` : ''} `),
+              el('span', { className: `pill-badge ${st.cls}`, textContent: st.label }),
+            ]),
+            el('div', { className: 'row-meta' }, [
+              el('span', { textContent: formatFrequency(s.billing_interval, s.billing_unit) }),
+              el('span', { textContent: '•' }),
+              el('span', { className: 'tabular', textContent: `Próximo cobro: ${s.next_due}` }),
+              el('span', { textContent: '•' }),
+              el('span', { textContent: s.category || 'Entretenimiento' }),
+            ]),
+            s.notes ? el('div', { className: 'row-meta', textContent: s.notes }) : null,
+          ]),
+          el('div', { className: 'tx-amount tabular', textContent: fmtMoney(s.amount, s.currency) }),
+        ]),
+        el('div', { className: 'sub-card-actions' }, actionButtons),
+      ])
+    );
+  }
+}
+
+async function paySubscription(sub) {
+  try {
+    const resp = await apiFetch(`/suscripciones/${encodeURIComponent(sub.id)}/pagar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cycle_due_date: sub.next_due }),
+    });
+    if (!resp.ok) {
+      showToast(await parseErrorDetail(resp, 'No se pudo registrar el pago.'), 'error');
+      return;
+    }
+    const res = await resp.json();
+    if (res.status === 'already_paid') {
+      showToast('Este ciclo ya estaba registrado como pagado.', 'warning');
+    } else {
+      showToast(`Pago registrado para ${sub.service_name}.`, 'success');
+    }
+    await cargarDatos();
+    if (state.selectedSubHistoryId === sub.id) {
+      await loadSubscriptionHistory(sub);
+    }
+  } catch {
+    showToast('Error de red registrando pago.', 'error');
+  }
+}
+
+async function changeSubscriptionStatus(id, status) {
+  try {
+    const resp = await apiFetch(`/suscripciones/${encodeURIComponent(id)}/estado`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    });
+    if (!resp.ok) {
+      showToast(await parseErrorDetail(resp, 'No se pudo actualizar el estado.'), 'error');
+      return;
+    }
+    showToast('Suscripción actualizada.', 'success');
+    await cargarDatos();
+  } catch {
+    showToast('Error actualizando estado.', 'error');
+  }
+}
+
+function startEditSubscription(s) {
+  state.editSubscriptionId = s.id;
+  $('subscription-id').value = s.id;
+  $('subscription-form-title').textContent = `Editar ${s.service_name}`;
+  $('subscription-service').value = s.service_name || '';
+  $('subscription-plan').value = s.plan_name || '';
+  $('subscription-amount').value = Number(s.amount || 0).toFixed(2);
+  $('subscription-currency').value = s.currency || 'PEN';
+  const freq = `${s.billing_unit}:${s.billing_interval}`;
+  const freqEl = $('subscription-frequency');
+  if ([...freqEl.options].some((o) => o.value === freq)) {
+    freqEl.value = freq;
+  }
+  $('subscription-start-date').value = s.start_date || fechaHoyLima();
+  $('subscription-next-due').value = s.next_due || fechaHoyLima();
+  $('subscription-category').value = s.category || 'Entretenimiento';
+  $('subscription-reminder-days').value = String(s.reminder_days_before ?? 3);
+  $('subscription-notes').value = s.notes || '';
+  $('subscription-cancel-edit').hidden = false;
+  $('subscription-service').focus();
+}
+
+function cancelEditSubscription() {
+  state.editSubscriptionId = null;
+  $('subscription-id').value = '';
+  $('subscription-form').reset();
+  $('subscription-form-title').textContent = 'Agregar suscripción';
+  $('subscription-currency').value = 'PEN';
+  $('subscription-frequency').value = 'month:1';
+  $('subscription-category').value = 'Entretenimiento';
+  $('subscription-reminder-days').value = '3';
+  const hoy = fechaHoyLima();
+  $('subscription-start-date').value = hoy;
+  $('subscription-next-due').value = hoy;
+  $('subscription-cancel-edit').hidden = true;
+}
+
+async function loadSubscriptionHistory(sub) {
+  state.selectedSubHistoryId = sub.id;
+  $('subscription-payment-history-hint').textContent = `Mostrando renovaciones de ${sub.service_name}`;
+  const box = $('subscription-payments-container');
+  clearNode(box);
+  try {
+    const resp = await apiFetch(`/suscripciones/${encodeURIComponent(sub.id)}/pagos?limit=50`);
+    const rows = resp.ok ? await resp.json() : [];
+    if (rows.length === 0) {
+      box.appendChild(
+        el('div', { className: 'empty-state' }, [
+          el('i', { className: 'fa-solid fa-clock-rotate-left' }),
+          el('span', { textContent: 'Aún no se han registrado pagos de esta suscripción.' }),
+        ])
+      );
+      return;
+    }
+    for (const p of rows) {
+      box.appendChild(
+        el('article', { className: 'list-row' }, [
+          el('div', { className: 'row-text' }, [
+            el('div', { className: 'row-title', textContent: `Ciclo ${p.cycle_due_date}` }),
+            el('div', { className: 'row-meta tabular', textContent: `Pagado el ${p.paid_date} • S/ ${Number(p.amount_pen || 0).toFixed(2)}` }),
+          ]),
+          el('div', { className: 'tx-amount tabular', textContent: fmtMoney(p.amount_original, p.currency_original) }),
+        ])
+      );
+    }
+  } catch {
+    showToast('Error cargando historial.', 'error');
+  }
+}
+
+/* ===========================
+   RECEIPT / PDF AI SCANNER
+   =========================== */
+async function uploadReceiptFile(file, isSheet = false) {
+  if (!file) return;
+  const contentEl = $(isSheet ? 'sheet-drop-content' : 'drop-zone-content');
+  const loadingEl = $(isSheet ? 'sheet-drop-loading' : 'drop-zone-loading');
+  contentEl.hidden = true;
+  loadingEl.hidden = false;
+
+  try {
+    const formData = new FormData();
+    formData.append('file', file);
+    const resp = await apiFetch('/transacciones/escanear-recibo', {
+      method: 'POST',
+      body: formData,
+    });
+    if (!resp.ok) {
+      showToast(await parseErrorDetail(resp, 'No pude analizar el comprobante.'), 'error');
+      return;
+    }
+    const res = await resp.json();
+    const tx = res.transaccion || res;
+    if (res.advertencia_duplicado) {
+      showToast(res.advertencia_duplicado, 'warning');
+    } else {
+      showToast(`Registrado: ${tx.categoria || 'Movimiento'} (${fmtMoney(tx.monto, 'PEN')})`, 'success');
+    }
+    await cargarDatos();
+    if (isSheet) closeQuickSheet();
+  } catch {
+    showToast('Error subiendo comprobante.', 'error');
+  } finally {
+    contentEl.hidden = false;
+    loadingEl.hidden = true;
+    $(isSheet ? 'sheet-receipt-file' : 'receipt-file').value = '';
+  }
+}
+
+function bindDropZone(zoneId, inputId, isSheet) {
+  const zone = $(zoneId);
+  const input = $(inputId);
+  if (!zone || !input) return;
+
+  zone.addEventListener('click', () => input.click());
+  zone.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault();
+      input.click();
+    }
+  });
+  zone.addEventListener('dragover', (ev) => {
+    ev.preventDefault();
+    zone.classList.add('dragover');
+  });
+  zone.addEventListener('dragleave', () => zone.classList.remove('dragover'));
+  zone.addEventListener('drop', (ev) => {
+    ev.preventDefault();
+    zone.classList.remove('dragover');
+    const file = ev.dataTransfer?.files?.[0];
+    if (file) uploadReceiptFile(file, isSheet);
+  });
+  input.addEventListener('change', () => {
+    const file = input.files?.[0];
+    if (file) uploadReceiptFile(file, isSheet);
+  });
+}
+
+/* ===========================
+   iOS QUICK SHEET MODAL
+   =========================== */
+function openQuickSheet() {
+  const backdrop = $('quick-sheet-backdrop');
+  $('quick-fecha').value = fechaHoyLima();
+  backdrop.hidden = false;
+  requestAnimationFrame(() => backdrop.classList.add('is-open'));
+}
+
+function closeQuickSheet() {
+  const backdrop = $('quick-sheet-backdrop');
+  backdrop.classList.remove('is-open');
+  setTimeout(() => {
+    backdrop.hidden = true;
+  }, 260);
+}
+
+/* ===========================
+   EVENT LISTENERS & INIT
+   =========================== */
+function setupEventHandlers() {
+  // Navigation tabs
+  document.querySelectorAll('.sidebar-menu-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchSection(btn.dataset.section));
+  });
+  $('btn-view-all-tx').addEventListener('click', () => switchSection('sec-transactions'));
+
+  // Segmented controls
+  setupSegmented('month-filter-seg', null, (val) => {
+    state.monthScope = val || 'all';
+    renderDashboard();
+  });
+  setupSegmented('tx-type-seg', 'tipo');
+  setupSegmented('debt-type-seg', 'debt-tipo');
+  setupSegmented('quick-type-seg', 'quick-tipo');
+  setupSegmented('sheet-mode-seg', null, (mode) => {
+    $('quick-tx-form').hidden = mode !== 'manual';
+    $('quick-scan-pane').hidden = mode !== 'scan';
+  });
+
+  // Quick Sheet Modal
+  $('btn-quick-add').addEventListener('click', openQuickSheet);
+  $('btn-close-sheet').addEventListener('click', closeQuickSheet);
+  $('quick-sheet-backdrop').addEventListener('click', (ev) => {
+    if (ev.target === $('quick-sheet-backdrop')) closeQuickSheet();
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && !$('quick-sheet-backdrop').hidden) {
+      closeQuickSheet();
+    }
+  });
+
+  // Quick Manual Transaction Form
+  $('quick-tx-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const btn = $('btn-quick-submit');
+    btn.disabled = true;
+    try {
+      const payload = {
+        monto: parseFloat($('quick-monto').value),
+        tipo: $('quick-tipo').value,
+        moneda: $('quick-moneda').value,
+        categoria: $('quick-categoria').value,
+        fecha: $('quick-fecha').value,
+        descripcion: $('quick-descripcion').value.trim(),
+      };
+      const resp = await apiFetch('/transacciones', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) {
+        showToast(await parseErrorDetail(resp, 'Revisa los datos ingresados.'), 'error');
+        return;
+      }
+      $('quick-tx-form').reset();
+      setSegmentedValue('quick-type-seg', 'value', 'egreso', 'quick-tipo');
+      $('quick-fecha').value = fechaHoyLima();
+      closeQuickSheet();
+      showToast('Movimiento guardado.', 'success');
+      await cargarDatos();
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Login Form
+  $('btn-toggle-pass').addEventListener('click', () => {
+    const inp = $('login-password');
+    const isPass = inp.type === 'password';
+    inp.type = isPass ? 'text' : 'password';
+    $('btn-toggle-pass').querySelector('i').className = isPass ? 'fa-regular fa-eye-slash' : 'fa-regular fa-eye';
+  });
+
+  $('web-login-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const errBox = $('login-error');
+    const btn = $('btn-web-login');
+    errBox.classList.remove('is-visible');
+    btn.disabled = true;
+    try {
+      const resp = await fetch('/auth/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: $('login-username').value.trim(),
+          password: $('login-password').value,
+          remember: $('login-remember').checked,
+        }),
+      });
+      if (!resp.ok) {
+        $('login-error-text').textContent = await parseErrorDetail(resp, 'Usuario o contraseña incorrectos.');
+        errBox.classList.add('is-visible');
+        return;
+      }
+      const data = await resp.json();
+      state.username = data.username || state.username;
+      $('sidebar-user-label').textContent = `${state.username} · Go`;
+      await enterAuthenticatedApp();
+    } catch {
+      $('login-error-text').textContent = 'No se pudo conectar con el servidor.';
+      errBox.classList.add('is-visible');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  const doLogout = async () => {
+    await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    handleSessionExpired();
+  };
+  $('btn-web-logout-desktop').addEventListener('click', doLogout);
+  $('btn-web-logout-mobile').addEventListener('click', doLogout);
+
+  // Main Transaction Form
+  $('finance-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const btn = $('btn-tx-submit');
+    btn.disabled = true;
+    try {
+      const payload = {
+        monto: parseFloat($('monto').value),
+        tipo: $('tipo').value,
+        moneda: $('moneda').value,
+        categoria: $('categoria').value,
+        fecha: $('fecha').value,
+        descripcion: $('descripcion').value.trim(),
+      };
+      const isEdit = Boolean(state.editTransactionId);
+      const url = isEdit ? `/transacciones/${encodeURIComponent(state.editTransactionId)}` : '/transacciones';
+      const resp = await apiFetch(url, {
+        method: isEdit ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) {
+        showToast(await parseErrorDetail(resp, 'Error al guardar el movimiento.'), 'error');
+        return;
+      }
+      cancelEditTransaction();
+      showToast(isEdit ? 'Movimiento actualizado.' : 'Movimiento registrado.', 'success');
+      await cargarDatos();
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $('btn-tx-cancel-edit').addEventListener('click', cancelEditTransaction);
+
+  // Filters & Exports
+  ['search-q', 'filter-tipo', 'filter-cat', 'filter-moneda'].forEach((id) => {
+    $(id).addEventListener('input', renderTransactions);
+    $(id).addEventListener('change', renderTransactions);
+  });
+  $('btn-clear-filters').addEventListener('click', () => {
+    $('search-q').value = '';
+    $('filter-tipo').value = '';
+    $('filter-cat').value = '';
+    $('filter-moneda').value = '';
+    renderTransactions();
+  });
+  $('btn-export-csv').addEventListener('click', () => downloadExport('csv'));
+  $('btn-export-xlsx').addEventListener('click', () => downloadExport('xlsx'));
+  $('btn-toggle-trash').addEventListener('click', () => {
+    state.trashVisible = !state.trashVisible;
+    $('deleted-container').hidden = !state.trashVisible;
+    renderTrash();
+  });
+
+  // Debts & Reminders Forms
+  $('debt-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const resp = await apiFetch('/deudas', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        persona: $('debt-persona').value.trim(),
+        monto: parseFloat($('debt-monto').value),
+        tipo: $('debt-tipo').value,
+        descripcion: $('debt-desc').value.trim(),
+      }),
+    });
+    if (!resp.ok) {
+      showToast(await parseErrorDetail(resp, 'No se pudo registrar la deuda.'), 'error');
+      return;
+    }
+    $('debt-form').reset();
+    setSegmentedValue('debt-type-seg', 'value', 'me_deben', 'debt-tipo');
+    showToast('Deuda registrada.', 'success');
+    await cargarDatos();
+  });
+
+  $('reminder-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const resp = await apiFetch('/recordatorios', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        titulo: $('rem-titulo').value.trim(),
+        fecha: $('rem-fecha').value,
+        descripcion: $('rem-desc').value.trim(),
+      }),
+    });
+    if (!resp.ok) {
+      showToast(await parseErrorDetail(resp, 'No se pudo crear el recordatorio.'), 'error');
+      return;
+    }
+    $('reminder-form').reset();
+    $('rem-fecha').value = fechaHoyLima();
+    showToast('Recordatorio guardado.', 'success');
+    await cargarDatos();
+  });
+
+  // Subscriptions Form
+  $('subscription-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const [unit, intervalRaw] = $('subscription-frequency').value.split(':');
+    const payload = {
+      service_name: $('subscription-service').value.trim(),
+      plan_name: $('subscription-plan').value.trim(),
+      amount: parseFloat($('subscription-amount').value),
+      currency: $('subscription-currency').value,
+      billing_interval: parseInt(intervalRaw || '1', 10),
+      billing_unit: unit || 'month',
+      start_date: $('subscription-start-date').value,
+      next_due: $('subscription-next-due').value,
+      category: $('subscription-category').value,
+      reminder_days_before: parseInt($('subscription-reminder-days').value || '3', 10),
+      notes: $('subscription-notes').value.trim(),
+    };
+    const isEdit = Boolean(state.editSubscriptionId);
+    const url = isEdit ? `/suscripciones/${encodeURIComponent(state.editSubscriptionId)}` : '/suscripciones';
+    const resp = await apiFetch(url, {
+      method: isEdit ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      showToast(await parseErrorDetail(resp, 'No pude guardar la suscripción.'), 'error');
+      return;
+    }
+    cancelEditSubscription();
+    showToast(isEdit ? 'Suscripción actualizada.' : 'Suscripción agregada.', 'success');
+    await cargarDatos();
+  });
+  $('subscription-cancel-edit').addEventListener('click', cancelEditSubscription);
+  $('subscription-status-filter').addEventListener('change', renderSubscriptions);
+
+  // Drop zones
+  bindDropZone('drop-zone', 'receipt-file', false);
+  bindDropZone('sheet-drop-zone', 'sheet-receipt-file', true);
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+  setupEventHandlers();
+  checkAuthAndBoot();
+});

@@ -63,6 +63,7 @@ type Settings struct {
 	WebAuthSecret           string
 	DBPath                  string
 	TemplatesDir            string
+	StaticDir               string
 	Host                    string
 	Port                    string
 }
@@ -98,7 +99,8 @@ func Load() Settings {
 		WebAuthPasswordHash:   envStr("WEB_AUTH_PASSWORD_HASH", ""),
 		WebAuthSecret:         envStr("WEB_AUTH_SECRET", ""),
 		DBPath:                dbPath,
-		TemplatesDir:          filepath.Join(cwd, "templates"),
+		TemplatesDir:          envStr("TEMPLATES_DIR", filepath.Join(cwd, "templates")),
+		StaticDir:             envStr("STATIC_DIR", filepath.Join(cwd, "static")),
 		Host:                  envStr("HOST", "0.0.0.0"),
 		Port:                  envStr("PORT", "8001"),
 	}

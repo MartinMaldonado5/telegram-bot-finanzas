@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"finanzas-bot/internal/config"
@@ -41,12 +42,20 @@ func SplitTelegramMessage(text string, maxLen int) []string {
 	return chunks
 }
 
+// EnviarMensajeTelegram envía un texto largo dividido en bloques compatibles con Telegram.
 func EnviarMensajeTelegram(s config.Settings, client *http.Client, chatID int64, text string, replyMarkup any) bool {
+	_, ok := EnviarMensajeTelegramMsgID(s, client, chatID, text, replyMarkup)
+	return ok
+}
+
+// EnviarMensajeTelegramMsgID envía un mensaje y devuelve el message_id del último bloque enviado.
+func EnviarMensajeTelegramMsgID(s config.Settings, client *http.Client, chatID int64, text string, replyMarkup any) (int64, bool) {
 	if !s.TelegramConfigured() {
-		return false
+		return 0, false
 	}
 	url := s.TelegramAPIURL() + "/sendMessage"
 	chunks := SplitTelegramMessage(text, 4000)
+	var lastMsgID int64
 	for i, chunk := range chunks {
 		payload := map[string]any{
 			"chat_id":    chatID,
@@ -59,9 +68,18 @@ func EnviarMensajeTelegram(s config.Settings, client *http.Client, chatID int64,
 		b, _ := json.Marshal(payload)
 		resp, err := client.Post(url, "application/json", bytes.NewReader(b))
 		if err == nil {
-			_, _ = io.Copy(io.Discard, resp.Body)
+			var parsed struct {
+				OK     bool `json:"ok"`
+				Result struct {
+					MessageID int64 `json:"message_id"`
+				} `json:"result"`
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&parsed)
 			_ = resp.Body.Close()
 			if resp.StatusCode == 200 {
+				if parsed.Result.MessageID > 0 {
+					lastMsgID = parsed.Result.MessageID
+				}
 				continue
 			}
 		}
@@ -69,15 +87,75 @@ func EnviarMensajeTelegram(s config.Settings, client *http.Client, chatID int64,
 		b2, _ := json.Marshal(payload)
 		resp2, err2 := client.Post(url, "application/json", bytes.NewReader(b2))
 		if err2 != nil {
-			return false
+			return lastMsgID, false
 		}
-		_, _ = io.Copy(io.Discard, resp2.Body)
+		var parsed2 struct {
+			Result struct {
+				MessageID int64 `json:"message_id"`
+			} `json:"result"`
+		}
+		_ = json.NewDecoder(resp2.Body).Decode(&parsed2)
 		_ = resp2.Body.Close()
 		if resp2.StatusCode != 200 {
-			return false
+			return lastMsgID, false
+		}
+		if parsed2.Result.MessageID > 0 {
+			lastMsgID = parsed2.Result.MessageID
 		}
 	}
-	return true
+	return lastMsgID, true
+}
+
+// EnviarChatAction notifica a Telegram acciones en curso (p. ej. "typing").
+func EnviarChatAction(s config.Settings, client *http.Client, chatID int64, action string) {
+	if !s.TelegramConfigured() {
+		return
+	}
+	if action == "" {
+		action = "typing"
+	}
+	b, _ := json.Marshal(map[string]any{"chat_id": chatID, "action": action})
+	if resp, err := client.Post(s.TelegramAPIURL()+"/sendChatAction", "application/json", bytes.NewReader(b)); err == nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+}
+
+func iniciarTypingLoop(s config.Settings, client *http.Client, chatID int64) context.CancelFunc {
+	ctx, cancel := context.WithCancel(context.Background())
+	EnviarChatAction(s, client, chatID, "typing")
+	go func() {
+		ticker := time.NewTicker(4 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				EnviarChatAction(s, client, chatID, "typing")
+			}
+		}
+	}()
+	return cancel
+}
+
+func responderStatusOEnviar(s config.Settings, client *http.Client, chatID, statusMsgID int64, text string, replyMarkup any) {
+	if statusMsgID > 0 && len([]rune(text)) <= 4000 {
+		editarMensajeTelegram(s, client, chatID, statusMsgID, text, replyMarkup)
+		return
+	}
+	chunks := SplitTelegramMessage(text, 4000)
+	for i, chunk := range chunks {
+		var kb any
+		if i == len(chunks)-1 {
+			kb = replyMarkup
+		}
+		if i == 0 && statusMsgID > 0 {
+			editarMensajeTelegram(s, client, chatID, statusMsgID, chunk, kb)
+		} else {
+			EnviarMensajeTelegram(s, client, chatID, chunk, kb)
+		}
+	}
 }
 
 func editarMensajeTelegram(s config.Settings, client *http.Client, chatID, messageID int64, text string, replyMarkup any) {
@@ -491,19 +569,23 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 		if len(photos) == 0 {
 			return
 		}
+		stopTyping := iniciarTypingLoop(s, client, chatID)
+		defer stopTyping()
+		statusMsgID, _ := EnviarMensajeTelegramMsgID(s, client, chatID, "📸 _Analizando captura..._", nil)
+
 		pick := photos[len(photos)-1].(map[string]any)
 		if len(photos) >= 2 {
 			pick = photos[len(photos)-2].(map[string]any)
 		}
 		bytesData, err := descargarArchivoTelegram(s, client, fmt.Sprint(pick["file_id"]))
 		if err != nil {
-			EnviarMensajeTelegram(s, client, chatID, "⚠️ No pude descargar la imagen de Telegram.", nil)
+			responderStatusOEnviar(s, client, chatID, statusMsgID, "⚠️ No pude descargar la imagen de Telegram.", nil)
 			return
 		}
 		caption, _ := msg["caption"].(string)
 		ext, err := services.AnalizarReciboConIA(s, db, client, cache, bytesData, "image/jpeg", caption, "")
 		if err != nil {
-			EnviarMensajeTelegram(s, client, chatID, "⚠️ No pude analizar la captura. Intenta con otra imagen más clara.", nil)
+			responderStatusOEnviar(s, client, chatID, statusMsgID, "⚠️ No pude analizar la captura. Intenta con otra imagen más clara.", nil)
 			return
 		}
 		var mOrig *float64
@@ -515,11 +597,17 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			ext["descripcion"].(string), ext["fecha"].(string), ext["moneda_original"].(string),
 			mOrig, ext["media_hash"].(string), ext["duplicate_warning"].(string), srcMsgID, ext["media_hash"].(string),
 		)
-		if err == nil {
-			GuardarMensajeHistorial(db, chatID, "user", strings.TrimSpace("[Captura] "+caption))
-			p := draft["payload"].(map[string]any)
-			EnviarMensajeTelegram(s, client, chatID, formatearPreviewBorrador(p, fmt.Sprint(draft["duplicate_warning"])), construirTecladoPreview(fmt.Sprint(draft["id"]), fmt.Sprint(p["tipo"])))
+		if err != nil {
+			responderStatusOEnviar(s, client, chatID, statusMsgID, "⚠️ No pude preparar la vista previa de la captura.", nil)
+			return
 		}
+		if exists, _ := draft["already_exists"].(bool); exists {
+			responderStatusOEnviar(s, client, chatID, statusMsgID, "ℹ️ Esta captura ya tiene una vista previa activa o procesada.", nil)
+			return
+		}
+		GuardarMensajeHistorial(db, chatID, "user", strings.TrimSpace("[Captura] "+caption))
+		p := draft["payload"].(map[string]any)
+		responderStatusOEnviar(s, client, chatID, statusMsgID, formatearPreviewBorrador(p, fmt.Sprint(draft["duplicate_warning"])), construirTecladoPreview(fmt.Sprint(draft["id"]), fmt.Sprint(p["tipo"])))
 		return
 	}
 
@@ -534,15 +622,19 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			EnviarMensajeTelegram(s, client, chatID, "📄 Por ahora solo proceso documentos PDF o imágenes.", nil)
 			return
 		}
+		stopTyping := iniciarTypingLoop(s, client, chatID)
+		defer stopTyping()
+		statusMsgID, _ := EnviarMensajeTelegramMsgID(s, client, chatID, "📄 _Analizando el documento PDF..._", nil)
+
 		bytesData, err := descargarArchivoTelegram(s, client, fmt.Sprint(doc["file_id"]))
 		if err != nil {
-			EnviarMensajeTelegram(s, client, chatID, "⚠️ No pude descargar el PDF.", nil)
+			responderStatusOEnviar(s, client, chatID, statusMsgID, "⚠️ No pude descargar el PDF.", nil)
 			return
 		}
 		caption, _ := msg["caption"].(string)
 		ext, err := services.AnalizarReciboConIA(s, db, client, cache, bytesData, "application/pdf", caption, fname)
 		if err != nil {
-			EnviarMensajeTelegram(s, client, chatID, "⚠️ No pude procesar el PDF.", nil)
+			responderStatusOEnviar(s, client, chatID, statusMsgID, "⚠️ No pude procesar el PDF.", nil)
 			return
 		}
 		var mOrig *float64
@@ -554,20 +646,37 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			ext["descripcion"].(string), ext["fecha"].(string), ext["moneda_original"].(string),
 			mOrig, ext["media_hash"].(string), ext["duplicate_warning"].(string), srcMsgID, ext["media_hash"].(string),
 		)
-		if err == nil {
-			GuardarMensajeHistorial(db, chatID, "user", fmt.Sprintf("[PDF: %s]", fname))
-			p := draft["payload"].(map[string]any)
-			EnviarMensajeTelegram(s, client, chatID, formatearPreviewBorrador(p, fmt.Sprint(draft["duplicate_warning"])), construirTecladoPreview(fmt.Sprint(draft["id"]), fmt.Sprint(p["tipo"])))
+		if err != nil {
+			responderStatusOEnviar(s, client, chatID, statusMsgID, "⚠️ No pude preparar la vista previa del PDF.", nil)
+			return
 		}
+		if exists, _ := draft["already_exists"].(bool); exists {
+			responderStatusOEnviar(s, client, chatID, statusMsgID, "ℹ️ Este documento ya tiene una vista previa activa o procesada.", nil)
+			return
+		}
+		GuardarMensajeHistorial(db, chatID, "user", fmt.Sprintf("[PDF: %s]", fname))
+		p := draft["payload"].(map[string]any)
+		responderStatusOEnviar(s, client, chatID, statusMsgID, formatearPreviewBorrador(p, fmt.Sprint(draft["duplicate_warning"])), construirTecladoPreview(fmt.Sprint(draft["id"]), fmt.Sprint(p["tipo"])))
 		return
 	}
 
 	texto := rawText
 	prefixVoz := ""
+	var statusMsgID int64
+	var stopTyping context.CancelFunc
 	if hasVoice {
+		stopTyping = iniciarTypingLoop(s, client, chatID)
+		defer func() {
+			if stopTyping != nil {
+				stopTyping()
+			}
+		}()
+		statusMsgID, _ = EnviarMensajeTelegramMsgID(s, client, chatID, "🎙️ _Escuchando nota de voz..._", nil)
+
 		voice, _ := msg["voice"].(map[string]any)
 		audioBytes, err := descargarArchivoTelegram(s, client, fmt.Sprint(voice["file_id"]))
 		if err != nil {
+			responderStatusOEnviar(s, client, chatID, statusMsgID, "⚠️ No pude descargar la nota de voz.", nil)
 			return
 		}
 		mime, _ := voice["mime_type"].(string)
@@ -576,7 +685,7 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 		}
 		tr, err := TranscribirAudioOpenAI(s, client, audioBytes, mime)
 		if err != nil || tr == "" {
-			EnviarMensajeTelegram(s, client, chatID, "🎙️ No logré entender el audio.", nil)
+			responderStatusOEnviar(s, client, chatID, statusMsgID, "🎙️ No logré entender el audio.", nil)
 			return
 		}
 		prefixVoz = fmt.Sprintf("🎙️ *Entendí:* \"%s\"\n\n", tr)
@@ -588,13 +697,19 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 		return
 	}
 
+	if stopTyping == nil {
+		stopTyping = iniciarTypingLoop(s, client, chatID)
+		defer stopTyping()
+		statusMsgID, _ = EnviarMensajeTelegramMsgID(s, client, chatID, "💭 _Procesando..._", nil)
+	}
+
 	reply, drafts, suppress, err := EjecutarAgenteTexto(s, db, client, cache, ws, chatID, texto, srcMsgID)
 	if err != nil {
-		EnviarMensajeTelegram(s, client, chatID, "⚠️ Ocurrió un error al procesar tu mensaje. Intenta de nuevo en unos segundos.", nil)
+		responderStatusOEnviar(s, client, chatID, statusMsgID, "⚠️ Ocurrió un error al procesar tu mensaje. Intenta de nuevo en unos segundos.", nil)
 		return
 	}
 	if suppress && len(drafts) == 0 {
-		EnviarMensajeTelegram(s, client, chatID, "ℹ️ Esta solicitud ya tiene una vista previa; no se creó otra.", nil)
+		responderStatusOEnviar(s, client, chatID, statusMsgID, "ℹ️ Esta solicitud ya tiene una vista previa; no se creó otra.", nil)
 		return
 	}
 	GuardarMensajeHistorial(db, chatID, "user", texto)
@@ -605,14 +720,24 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 				did := fmt.Sprint(d["id"])
 				txt := fmt.Sprintf("🧾 *Vista previa de suscripción*\n• Servicio: *%v*\n• Importe: *%v %.2f*\n• Próximo cobro: `%v`\n\nNo se realizará ningún cargo automático. ¿La guardo?", p["service_name"], p["currency"], p["amount"], p["next_due"])
 				kb := map[string]any{"inline_keyboard": [][]map[string]any{{{"text": "✅ Confirmar suscripción", "callback_data": "sub:create:confirm:" + did}, {"text": "❌ Cancelar", "callback_data": "sub:create:cancel:" + did}}}}
-				EnviarMensajeTelegram(s, client, chatID, txt, kb)
+				if i == 0 {
+					responderStatusOEnviar(s, client, chatID, statusMsgID, txt, kb)
+				} else {
+					EnviarMensajeTelegram(s, client, chatID, txt, kb)
+				}
 			} else {
 				p := d["payload"].(map[string]any)
 				pfx := ""
 				if i == 0 {
 					pfx = prefixVoz
 				}
-				EnviarMensajeTelegram(s, client, chatID, pfx+formatearPreviewBorrador(p, fmt.Sprint(d["duplicate_warning"])), construirTecladoPreview(fmt.Sprint(d["id"]), fmt.Sprint(p["tipo"])))
+				txt := pfx + formatearPreviewBorrador(p, fmt.Sprint(d["duplicate_warning"]))
+				kb := construirTecladoPreview(fmt.Sprint(d["id"]), fmt.Sprint(p["tipo"]))
+				if i == 0 {
+					responderStatusOEnviar(s, client, chatID, statusMsgID, txt, kb)
+				} else {
+					EnviarMensajeTelegram(s, client, chatID, txt, kb)
+				}
 			}
 		}
 		GuardarMensajeHistorial(db, chatID, "assistant", fmt.Sprintf("Vista previa enviada (%d acción/acciones).", len(drafts)))
@@ -622,7 +747,7 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 		reply = "Listo."
 	}
 	GuardarMensajeHistorial(db, chatID, "assistant", reply)
-	EnviarMensajeTelegram(s, client, chatID, prefixVoz+reply, nil)
+	responderStatusOEnviar(s, client, chatID, statusMsgID, prefixVoz+reply, nil)
 }
 
 func RunTelegramPolling(ctx context.Context, s config.Settings, db *sql.DB, client *http.Client, cache *services.CurrencyCache, ws *services.WsManager) {
@@ -633,6 +758,8 @@ func RunTelegramPolling(ctx context.Context, s config.Settings, db *sql.DB, clie
 	_, _ = client.Post(s.TelegramAPIURL()+"/deleteWebhook", "application/json", strings.NewReader(`{"drop_pending_updates":false}`))
 	log.Println("Telegram Long Polling iniciado (Go).")
 	var offset int64 = 0
+	var wg sync.WaitGroup
+	defer wg.Wait()
 
 	for {
 		select {
@@ -663,9 +790,17 @@ func RunTelegramPolling(ctx context.Context, s config.Settings, db *sql.DB, clie
 			}
 			u := upd
 			if cb, ok := u["callback_query"].(map[string]any); ok {
-				go manejarCallbackQuery(s, db, client, cache, ws, cb)
+				wg.Add(1)
+				go func(c map[string]any) {
+					defer wg.Done()
+					manejarCallbackQuery(s, db, client, cache, ws, c)
+				}(cb)
 			} else if msg, ok := u["message"].(map[string]any); ok {
-				go manejarMensajeTelegram(s, db, client, cache, ws, msg)
+				wg.Add(1)
+				go func(m map[string]any) {
+					defer wg.Done()
+					manejarMensajeTelegram(s, db, client, cache, ws, m)
+				}(msg)
 			}
 		}
 	}

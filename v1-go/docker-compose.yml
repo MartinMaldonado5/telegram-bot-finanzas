@@ -1,0 +1,51 @@
+services:
+  finanzas-bot:
+    build: .
+    container_name: finanzas-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8001"
+      FINANZAS_DB_PATH: "/app/data/finanzas.db"
+      PYTHONUNBUFFERED: "1"
+    ports:
+      # Solo escucha en localhost; en producción se expone vía Caddy o túnel seguro.
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - ./data:/app/data
+    mem_limit: 512m
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8001/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: finanzas-caddy
+    restart: unless-stopped
+    profiles: ["domain"]
+    depends_on:
+      finanzas-bot:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy_data:/data
+      - ./caddy_config:/config
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
