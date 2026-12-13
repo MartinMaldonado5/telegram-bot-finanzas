@@ -1,4 +1,4 @@
-const CACHE_NAME = 'finanzas-ios-shell-v2';
+const CACHE_NAME = 'finanzas-ios-shell-v3';
 const SHELL_ASSETS = [
   '/static/styles.css',
   '/static/app.js',

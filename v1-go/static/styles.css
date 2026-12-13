@@ -120,58 +120,24 @@ p {
   background: rgba(255, 255, 255, 0.24);
 }
 
-/* Loading & Premium Boot Skeleton Splash */
+/* Loading & Splash (limpio sin skeleton al recargar la página) */
 .loading-overlay {
   position: fixed;
   inset: 0;
   z-index: 90;
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
-  padding: calc(16px + var(--safe-top)) 16px calc(24px + var(--safe-bottom));
+  gap: 0.9rem;
   background: var(--bg-canvas);
-  background-image:
-    radial-gradient(60% 42% at 12% 0%, rgba(124, 58, 237, 0.16) 0%, transparent 70%),
-    radial-gradient(48% 36% at 92% 10%, rgba(50, 173, 230, 0.1) 0%, transparent 65%);
-  overflow: hidden;
-  transition: opacity 0.32s var(--ease-spring), transform 0.32s var(--ease-spring), visibility 0.32s;
+  transition: opacity 0.24s var(--ease-spring), visibility 0.24s;
 }
 
 .loading-overlay.is-hidden {
   opacity: 0;
-  transform: scale(1.015);
   visibility: hidden;
   pointer-events: none;
-}
-
-.sk-boot-container {
-  width: 100%;
-  max-width: 1120px;
-  display: flex;
-  flex-direction: column;
-  gap: 1.15rem;
-}
-
-.sk-boot-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.85rem 1.05rem;
-  border-radius: 22px;
-  background: var(--glass-bg);
-  border: 1px solid var(--border-hairline);
-}
-
-.sk-boot-charts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem;
-}
-
-@media (max-width: 919px) {
-  .sk-boot-charts {
-    grid-template-columns: 1fr;
-  }
 }
 
 .app-spinner {
@@ -1508,7 +1474,8 @@ textarea.form-control {
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    padding: 0.25rem 0.5rem;
+    padding: 0.25rem 0.4rem;
+    min-width: 0;
   }
 
   .sidebar-brand .brand-mark {
@@ -1516,17 +1483,29 @@ textarea.form-control {
     height: 40px;
     border-radius: 12px;
     font-size: 1.05rem;
+    flex-shrink: 0;
+  }
+
+  .sidebar-brand > div:not(.brand-mark) {
+    min-width: 0;
+    flex: 1;
   }
 
   .sidebar-brand-title {
-    font-size: 1rem;
+    font-size: 0.98rem;
     font-weight: 700;
     letter-spacing: -0.02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .sidebar-brand-sub {
     font-size: 0.74rem;
     color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .sidebar-menu {

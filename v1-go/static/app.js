@@ -17,6 +17,8 @@ const UNIT_LABELS = {
 const state = {
   authEnabled: true,
   authMode: 'login',
+  activeSection: 'sec-dashboard',
+  navToken: 0,
   username: 'Usuario',
   email: '',
   telegramLinked: false,
@@ -194,7 +196,68 @@ function setSegmentedValue(containerId, attr, val, hiddenInputId) {
   }
 }
 
-function switchSection(sectionId) {
+function renderChartSkeletonBar(container) {
+  if (!container) return;
+  if (state.charts.bar) {
+    try { state.charts.bar.destroy(); } catch {}
+    state.charts.bar = null;
+  }
+  clearNode(container);
+  container.appendChild(
+    el('div', { className: 'sk-chart-box' }, [
+      el('div', { className: 'sk-bone sk-chart-bar', style: 'height:42%;' }),
+      el('div', { className: 'sk-bone sk-chart-bar', style: 'height:78%;' }),
+      el('div', { className: 'sk-bone sk-chart-bar', style: 'height:58%;' }),
+      el('div', { className: 'sk-bone sk-chart-bar', style: 'height:90%;' }),
+      el('div', { className: 'sk-bone sk-chart-bar', style: 'height:46%;' }),
+    ])
+  );
+}
+
+function renderChartSkeletonWave(container) {
+  if (!container) return;
+  if (state.charts.line) {
+    try { state.charts.line.destroy(); } catch {}
+    state.charts.line = null;
+  }
+  clearNode(container);
+  container.appendChild(
+    el('div', { className: 'sk-chart-wave' }, [
+      el('div', { className: 'sk-bone sk-line', style: 'width:94%; height:14px;' }),
+      el('div', { className: 'sk-bone sk-line', style: 'width:76%; height:14px;' }),
+      el('div', { className: 'sk-bone sk-line', style: 'width:88%; height:14px;' }),
+      el('div', { className: 'sk-bone sk-line', style: 'width:66%; height:14px;' }),
+    ])
+  );
+}
+
+function showModuleSkeleton(sectionId) {
+  if (sectionId === 'sec-dashboard') {
+    setSummarySkeletonLoading(true, '#sec-dashboard');
+    renderChartSkeletonBar($('bar-chart'));
+    renderChartSkeletonWave($('line-chart'));
+    renderSkeletonRows($('recent-transactions-container'), 4);
+  } else if (sectionId === 'sec-transactions') {
+    renderSkeletonRows($('transactions-container'), 5);
+    if (state.trashVisible) renderSkeletonRows($('deleted-container'), 2);
+  } else if (sectionId === 'sec-debts') {
+    renderSkeletonRows($('debts-container'), 3);
+    renderSkeletonRows($('reminders-container'), 3);
+  } else if (sectionId === 'sec-subscriptions') {
+    setSummarySkeletonLoading(true, '#sec-subscriptions');
+    renderSkeletonRows($('subscriptions-container'), 4);
+  } else if (sectionId === 'sec-assistant') {
+    const pill = $('tg-link-status-pill');
+    const quota = $('ai-quota-pill');
+    if (pill) pill.classList.add('sk-bone');
+    if (quota) quota.classList.add('sk-bone');
+  }
+}
+
+async function switchSection(sectionId) {
+  const isDifferent = state.activeSection !== sectionId;
+  state.activeSection = sectionId;
+
   document.querySelectorAll('.app-section').forEach((sec) => {
     sec.classList.toggle('active', sec.id === sectionId);
   });
@@ -210,8 +273,19 @@ function switchSection(sectionId) {
     }
   });
   window.scrollTo({ top: 0, behavior: 'smooth' });
-  if (sectionId === 'sec-dashboard') {
-    setTimeout(renderCharts, 40);
+
+  if (!isDifferent) return;
+
+  const token = ++state.navToken;
+  showModuleSkeleton(sectionId);
+  const minDelay = new Promise((resolve) => setTimeout(resolve, 220));
+  const refreshPromise = sectionId === 'sec-assistant' ? refreshAuthProfile() : cargarDatos({ silentIfStaleToken: token });
+  await Promise.all([minDelay, refreshPromise]);
+  if (token !== state.navToken) return;
+
+  if (sectionId === 'sec-assistant') {
+    if ($('tg-link-status-pill')) $('tg-link-status-pill').classList.remove('sk-bone');
+    if ($('ai-quota-pill')) $('ai-quota-pill').classList.remove('sk-bone');
   }
 }
 
@@ -300,8 +374,9 @@ function renderSkeletonRows(container, count = 3) {
   }
 }
 
-function setSummarySkeletonLoading(isLoading) {
-  document.querySelectorAll('.summary-card').forEach((card) => {
+function setSummarySkeletonLoading(isLoading, scopeSelector = '') {
+  const sel = scopeSelector ? `${scopeSelector} .summary-card` : '.summary-card';
+  document.querySelectorAll(sel).forEach((card) => {
     card.classList.toggle('is-loading', Boolean(isLoading));
   });
 }
@@ -310,15 +385,9 @@ async function enterAuthenticatedApp() {
   $('login-screen').hidden = true;
   $('app-screen').hidden = false;
   resetDefaultDates();
-  setSummarySkeletonLoading(true);
-  renderSkeletonRows($('recent-transactions-container'), 4);
-  renderSkeletonRows($('transactions-container'), 4);
-  renderSkeletonRows($('debts-container'), 2);
-  renderSkeletonRows($('reminders-container'), 2);
-  renderSkeletonRows($('subscriptions-container'), 3);
+  await cargarDatos();
   $('loading-overlay').classList.add('is-hidden');
   initWebSocket();
-  await cargarDatos();
 }
 
 function resetDefaultDates() {
@@ -402,7 +471,7 @@ function initWebSocket() {
 /* ===========================
    DATA LOADING & DASHBOARD
    =========================== */
-async function cargarDatos() {
+async function cargarDatos(opts = {}) {
   try {
     const [txResp, resResp, debtsResp, remResp, subsResp, subSumResp, delResp] = await Promise.all([
       apiFetch('/transacciones?limit=500'),
@@ -414,6 +483,10 @@ async function cargarDatos() {
       apiFetch('/transacciones/eliminadas?limit=200'),
     ]);
 
+    if (opts.silentIfStaleToken !== undefined && opts.silentIfStaleToken !== state.navToken) {
+      return;
+    }
+
     state.transactions = txResp.ok ? await txResp.json() : [];
     const resumenGlobal = resResp.ok ? await resResp.json() : { total_ingresos: 0, total_egresos: 0, balance_neto: 0 };
     state.debts = debtsResp.ok ? await debtsResp.json() : [];
@@ -422,6 +495,7 @@ async function cargarDatos() {
     state.subscriptionSummary = subSumResp.ok ? await subSumResp.json() : null;
     state.deletedTransactions = delResp.ok ? await delResp.json() : [];
 
+    setSummarySkeletonLoading(false);
     renderDashboard(resumenGlobal);
     renderTransactions();
     renderTrash();
@@ -432,7 +506,9 @@ async function cargarDatos() {
       console.error('Error cargando datos:', err);
     }
   } finally {
-    setSummarySkeletonLoading(false);
+    if (opts.silentIfStaleToken === undefined || opts.silentIfStaleToken === state.navToken) {
+      setSummarySkeletonLoading(false);
+    }
   }
 }
 
