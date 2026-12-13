@@ -1,7 +1,7 @@
-const CACHE_NAME = 'finanzas-ios-shell-v3';
+const CACHE_NAME = 'finanzas-ios-shell-v4';
 const SHELL_ASSETS = [
-  '/static/styles.css',
-  '/static/app.js',
+  '/static/styles.css?v=4',
+  '/static/app.js?v=4',
   '/manifest.webmanifest',
   '/icon-192.png',
   '/apple-touch-icon.png'
@@ -29,7 +29,6 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Nunca cachear endpoints de API, auth o websocket; tampoco HTML principal sin red
   if (
     url.pathname === '/' ||
     url.pathname.startsWith('/auth') ||
@@ -44,20 +43,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Network-first para /static/ e iconos para reflejar actualizaciones en la primera recarga
   if (url.pathname.startsWith('/static/') || url.pathname.endsWith('.png')) {
     event.respondWith(
-      caches.match(req).then((cached) => {
-        const networkFetch = fetch(req)
-          .then((res) => {
-            if (res && res.ok) {
-              const copy = res.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || networkFetch;
-      })
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req))
     );
   }
 });

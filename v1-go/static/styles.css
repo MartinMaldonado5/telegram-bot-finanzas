@@ -519,13 +519,13 @@ p {
 
 .app-section.active {
   display: block;
-  animation: sectionSlideIn 0.34s var(--ease-spring);
+  animation: sectionSlideIn 0.18s var(--ease-spring);
 }
 
 @keyframes sectionSlideIn {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -653,6 +653,7 @@ p {
 }
 
 .section-card {
+  position: relative;
   padding: 1.25rem;
   border-radius: var(--radius-card);
   background: var(--glass-bg);
@@ -1195,7 +1196,8 @@ textarea.form-control {
 .sk-bone {
   position: relative;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.055);
+  background: rgba(255, 255, 255, 0.095);
+  border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 10px;
 }
 
@@ -1207,19 +1209,33 @@ textarea.form-control {
   will-change: transform;
   background: linear-gradient(
     105deg,
-    transparent 15%,
-    rgba(255, 255, 255, 0.09) 46%,
-    rgba(167, 139, 250, 0.13) 52%,
-    rgba(255, 255, 255, 0.09) 58%,
-    transparent 85%
+    transparent 10%,
+    rgba(255, 255, 255, 0.16) 44%,
+    rgba(167, 139, 250, 0.24) 52%,
+    rgba(255, 255, 255, 0.16) 60%,
+    transparent 90%
   );
-  animation: skWave 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: skWave 0.95s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 @keyframes skWave {
   100% {
     transform: translateX(100%);
   }
+}
+
+.sk-card-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  border-radius: var(--radius-card);
+  background: rgba(13, 16, 28, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
 }
 
 .sk-line {
@@ -1244,8 +1260,8 @@ textarea.form-control {
   gap: 0.85rem;
   padding: 0.85rem 0.95rem;
   border-radius: var(--radius-inner);
-  background: rgba(255, 255, 255, 0.032);
-  border: 1px solid rgba(255, 255, 255, 0.045);
+  background: rgba(255, 255, 255, 0.048);
+  border: 1px solid rgba(255, 255, 255, 0.085);
 }
 
 .sk-row-left {
@@ -1314,7 +1330,7 @@ textarea.form-control {
   position: relative;
   overflow: hidden;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.055);
+  background: rgba(255, 255, 255, 0.095);
 }
 
 .summary-card.is-loading .amount::after,
@@ -1323,8 +1339,8 @@ textarea.form-control {
   position: absolute;
   inset: 0;
   transform: translateX(-100%);
-  background: linear-gradient(105deg, transparent 15%, rgba(255, 255, 255, 0.1) 50%, transparent 85%);
-  animation: skWave 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  background: linear-gradient(105deg, transparent 10%, rgba(255, 255, 255, 0.18) 50%, transparent 90%);
+  animation: skWave 0.95s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 /* AI Receipt Scanner Skeleton Preview */
