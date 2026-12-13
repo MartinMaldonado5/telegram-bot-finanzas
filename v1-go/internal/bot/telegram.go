@@ -1,0 +1,672 @@
+package bot
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"finanzas-bot/internal/config"
+	"finanzas-bot/internal/models"
+	"finanzas-bot/internal/services"
+)
+
+func SplitTelegramMessage(text string, maxLen int) []string {
+	runes := []rune(text)
+	if len(runes) <= maxLen {
+		return []string{text}
+	}
+	var chunks []string
+	var cur strings.Builder
+	for _, line := range strings.Split(text, "\n") {
+		if cur.Len() > 0 && len([]rune(cur.String()))+len([]rune(line))+1 > maxLen {
+			chunks = append(chunks, strings.TrimRight(cur.String(), "\n"))
+			cur.Reset()
+		}
+		if cur.Len() > 0 {
+			cur.WriteByte('\n')
+		}
+		cur.WriteString(line)
+	}
+	if cur.Len() > 0 {
+		chunks = append(chunks, cur.String())
+	}
+	return chunks
+}
+
+func EnviarMensajeTelegram(s config.Settings, client *http.Client, chatID int64, text string, replyMarkup any) bool {
+	if !s.TelegramConfigured() {
+		return false
+	}
+	url := s.TelegramAPIURL() + "/sendMessage"
+	chunks := SplitTelegramMessage(text, 4000)
+	for i, chunk := range chunks {
+		payload := map[string]any{
+			"chat_id":    chatID,
+			"text":       chunk,
+			"parse_mode": "Markdown",
+		}
+		if replyMarkup != nil && i == len(chunks)-1 {
+			payload["reply_markup"] = replyMarkup
+		}
+		b, _ := json.Marshal(payload)
+		resp, err := client.Post(url, "application/json", bytes.NewReader(b))
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == 200 {
+				continue
+			}
+		}
+		delete(payload, "parse_mode")
+		b2, _ := json.Marshal(payload)
+		resp2, err2 := client.Post(url, "application/json", bytes.NewReader(b2))
+		if err2 != nil {
+			return false
+		}
+		_, _ = io.Copy(io.Discard, resp2.Body)
+		_ = resp2.Body.Close()
+		if resp2.StatusCode != 200 {
+			return false
+		}
+	}
+	return true
+}
+
+func editarMensajeTelegram(s config.Settings, client *http.Client, chatID, messageID int64, text string, replyMarkup any) {
+	if !s.TelegramConfigured() {
+		return
+	}
+	url := s.TelegramAPIURL() + "/editMessageText"
+	payload := map[string]any{"chat_id": chatID, "message_id": messageID, "text": text, "parse_mode": "Markdown"}
+	if replyMarkup != nil {
+		payload["reply_markup"] = replyMarkup
+	}
+	b, _ := json.Marshal(payload)
+	resp, err := client.Post(url, "application/json", bytes.NewReader(b))
+	if err == nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode == 200 {
+			return
+		}
+	}
+	delete(payload, "parse_mode")
+	b2, _ := json.Marshal(payload)
+	if resp2, err2 := client.Post(url, "application/json", bytes.NewReader(b2)); err2 == nil {
+		_, _ = io.Copy(io.Discard, resp2.Body)
+		_ = resp2.Body.Close()
+	}
+}
+
+func editarTecladoTelegram(s config.Settings, client *http.Client, chatID, messageID int64, replyMarkup any) {
+	if !s.TelegramConfigured() {
+		return
+	}
+	b, _ := json.Marshal(map[string]any{"chat_id": chatID, "message_id": messageID, "reply_markup": replyMarkup})
+	if resp, err := client.Post(s.TelegramAPIURL()+"/editMessageReplyMarkup", "application/json", bytes.NewReader(b)); err == nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+}
+
+func responderCallback(s config.Settings, client *http.Client, cbID, text string) {
+	if !s.TelegramConfigured() {
+		return
+	}
+	b, _ := json.Marshal(map[string]any{"callback_query_id": cbID, "text": text})
+	if resp, err := client.Post(s.TelegramAPIURL()+"/answerCallbackQuery", "application/json", bytes.NewReader(b)); err == nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+}
+
+func descargarArchivoTelegram(s config.Settings, client *http.Client, fileID string) ([]byte, error) {
+	resp, err := client.Get(fmt.Sprintf("%s/getFile?file_id=%s", s.TelegramAPIURL(), fileID))
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("getFile HTTP %d", resp.StatusCode)
+	}
+	var res struct {
+		Result struct {
+			FilePath string `json:"file_path"`
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil || res.Result.FilePath == "" {
+		return nil, fmt.Errorf("missing file_path")
+	}
+	dl, err := client.Get(s.TelegramFileURL() + "/" + res.Result.FilePath)
+	if err != nil {
+		return nil, err
+	}
+	defer dl.Body.Close()
+	if dl.StatusCode != 200 {
+		return nil, fmt.Errorf("file download HTTP %d", dl.StatusCode)
+	}
+	return io.ReadAll(dl.Body)
+}
+
+func verificarAutorizacionChat(s config.Settings, db *sql.DB, chatID int64) (bool, bool) {
+	if s.TelegramAllowedChatID != nil {
+		return chatID == *s.TelegramAllowedChatID, false
+	}
+	var val string
+	err := db.QueryRow("SELECT value FROM app_settings WHERE key = 'allowed_chat_id'").Scan(&val)
+	if err == nil {
+		return val == fmt.Sprintf("%d", chatID), false
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		_, _ = db.Exec("INSERT INTO app_settings (key, value) VALUES ('allowed_chat_id', ?)", fmt.Sprintf("%d", chatID))
+		return true, true
+	}
+	return false, false
+}
+
+func formatearPreviewBorrador(payload map[string]any, warn string) string {
+	tipo, _ := payload["tipo"].(string)
+	tipoTxt := "💸 *Egreso*"
+	if tipo == "ingreso" {
+		tipoTxt = "💰 *Ingreso*"
+	}
+	desc, _ := payload["descripcion"].(string)
+	if desc == "" {
+		desc = "Sin descripción"
+	}
+	warnBlock := ""
+	if warn != "" {
+		warnBlock = fmt.Sprintf("\n\n⚠️ _%s_", warn)
+	}
+	return fmt.Sprintf(
+		"🧾 *Vista previa del movimiento*\n• Tipo: %s\n• Monto: *S/ %.2f*\n• Categoría: *%v*\n• Descripción: %s\n• Fecha: `%v`%s\n\n¿Confirmas guardarlo en tu registro?",
+		tipoTxt, payload["monto"], payload["categoria"], desc, payload["fecha"], warnBlock,
+	)
+}
+
+func construirTecladoPreview(draftID, tipoActual string) map[string]any {
+	otro := "Ingreso"
+	if tipoActual == "ingreso" {
+		otro = "Egreso"
+	}
+	return map[string]any{
+		"inline_keyboard": [][]map[string]any{
+			{{"text": "✅ Confirmar", "callback_data": "cb:confirm:" + draftID}, {"text": "❌ Cancelar", "callback_data": "cb:cancel:" + draftID}},
+			{{"text": "🔄 Cambiar a " + otro, "callback_data": "cb:toggle:" + draftID}, {"text": "🏷️ Categoría", "callback_data": "cb:cats:" + draftID}},
+		},
+	}
+}
+
+func construirTecladoCategorias(draftID string) map[string]any {
+	var rows [][]map[string]any
+	for i := 0; i < len(models.CategoriasPermitidas); i += 3 {
+		end := i + 3
+		if end > len(models.CategoriasPermitidas) {
+			end = len(models.CategoriasPermitidas)
+		}
+		var row []map[string]any
+		for _, c := range models.CategoriasPermitidas[i:end] {
+			row = append(row, map[string]any{"text": c, "callback_data": "cb:setcat:" + draftID + ":" + c})
+		}
+		rows = append(rows, row)
+	}
+	rows = append(rows, []map[string]any{{"text": "⬅️ Volver", "callback_data": "cb:back:" + draftID}})
+	return map[string]any{"inline_keyboard": rows}
+}
+
+func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, cache *services.CurrencyCache, ws *services.WsManager, cb map[string]any) {
+	cbID, _ := cb["id"].(string)
+	data, _ := cb["data"].(string)
+	msg, _ := cb["message"].(map[string]any)
+	chatObj, _ := msg["chat"].(map[string]any)
+	chatFloat, okChat := chatObj["id"].(float64)
+	if !okChat || (!strings.HasPrefix(data, "cb:") && !strings.HasPrefix(data, "sub:")) {
+		responderCallback(s, client, cbID, "")
+		return
+	}
+	chatID := int64(chatFloat)
+	var messageID int64
+	if mf, ok := msg["message_id"].(float64); ok {
+		messageID = int64(mf)
+	}
+	if auth, _ := verificarAutorizacionChat(s, db, chatID); !auth {
+		responderCallback(s, client, cbID, "No autorizado")
+		return
+	}
+
+	if strings.HasPrefix(data, "sub:") {
+		parts := strings.Split(data, ":")
+		if len(parts) == 4 && parts[1] == "create" && (parts[2] == "confirm" || parts[2] == "cancel") {
+			draftID := parts[3]
+			tx, err := db.Begin()
+			if err != nil {
+				return
+			}
+			var payloadStr, status string
+			err = tx.QueryRow("SELECT payload_json, status FROM pending_actions WHERE id = ? AND chat_id = ? AND action_type = 'subscription_create'", draftID, chatID).Scan(&payloadStr, &status)
+			if err != nil {
+				_ = tx.Rollback()
+				responderCallback(s, client, cbID, "Vista previa de suscripción no encontrada.")
+				return
+			}
+			if status != "pending" {
+				_ = tx.Rollback()
+				responderCallback(s, client, cbID, "Esta vista previa ya fue procesada.")
+				return
+			}
+			if parts[2] == "cancel" {
+				_, _ = tx.Exec("UPDATE pending_actions SET status = 'cancelled' WHERE id = ? AND status = 'pending'", draftID)
+				_ = tx.Commit()
+				responderCallback(s, client, cbID, "Suscripción descartada.")
+				if messageID > 0 {
+					editarMensajeTelegram(s, client, chatID, messageID, "❌ *Registro de suscripción cancelado.*", map[string]any{"inline_keyboard": []any{}})
+				}
+				return
+			}
+			var in models.SuscripcionInput
+			_ = json.Unmarshal([]byte(payloadStr), &in)
+			prep, err := services.PrepareSubscription(in)
+			if err != nil {
+				_ = tx.Rollback()
+				responderCallback(s, client, cbID, "No pude guardar la suscripción.")
+				return
+			}
+			sub, err := services.InsertSubscriptionExec(tx, tx.QueryRow, prep)
+			if err != nil {
+				_ = tx.Rollback()
+				responderCallback(s, client, cbID, "No pude guardar la suscripción.")
+				return
+			}
+			_, _ = tx.Exec("UPDATE pending_actions SET status = 'confirmed' WHERE id = ? AND status = 'pending'", draftID)
+			_ = tx.Commit()
+			ws.Broadcast("subscriptions_updated", sub)
+			responderCallback(s, client, cbID, "Suscripción guardada.")
+			if messageID > 0 {
+				editarMensajeTelegram(s, client, chatID, messageID, fmt.Sprintf("✅ *Suscripción guardada*\n• %v\n• Próximo cobro: `%v`", sub["service_name"], sub["next_due"]), map[string]any{"inline_keyboard": []any{}})
+			}
+			return
+		}
+		if len(parts) == 4 && parts[1] == "paid" {
+			cycle := parts[3]
+			res, err := services.MarcarSuscripcionPagada(db, client, cache, parts[2], nil, nil, nil, &cycle, "")
+			if err != nil {
+				responderCallback(s, client, cbID, err.Error())
+				return
+			}
+			if res["status"] == "already_paid" {
+				responderCallback(s, client, cbID, "Ese ciclo ya estaba registrado; no se duplicó el egreso.")
+				return
+			}
+			ws.Broadcast("transactions_updated", res["transaction"])
+			ws.Broadcast("subscriptions_updated", res["subscription"])
+			responderCallback(s, client, cbID, "Pago y egreso registrados.")
+			if messageID > 0 {
+				txObj := res["transaction"].(models.TransactionResponse)
+				subObj := res["subscription"].(map[string]any)
+				editarMensajeTelegram(s, client, chatID, messageID, fmt.Sprintf("✅ *Pago registrado*\n• %v: S/ %.2f\n• Próxima fecha: `%v`", subObj["service_name"], txObj.Monto, subObj["next_due"]), map[string]any{"inline_keyboard": []any{}})
+			}
+		}
+		return
+	}
+
+	parts := strings.SplitN(data, ":", 4)
+	if len(parts) < 3 {
+		responderCallback(s, client, cbID, "")
+		return
+	}
+	action, draftID := parts[1], parts[2]
+	switch action {
+	case "confirm":
+		txSQL, err := db.Begin()
+		if err != nil {
+			return
+		}
+		var pStr, status string
+		var mh sql.NullString
+		err = txSQL.QueryRow("SELECT payload_json, media_hash, status FROM pending_actions WHERE id = ? AND chat_id = ? AND action_type = 'transaction'", draftID, chatID).Scan(&pStr, &mh, &status)
+		if err != nil {
+			_ = txSQL.Rollback()
+			responderCallback(s, client, cbID, "Vista previa no encontrada.")
+			return
+		}
+		if status != "pending" {
+			_ = txSQL.Rollback()
+			responderCallback(s, client, cbID, fmt.Sprintf("Ya procesado (%s).", status))
+			return
+		}
+		var payload map[string]any
+		_ = json.Unmarshal([]byte(pStr), &payload)
+		monto, _ := payload["monto"].(float64)
+		tipo, _ := payload["tipo"].(string)
+		cat, _ := payload["categoria"].(string)
+		desc, _ := payload["descripcion"].(string)
+		fecha, _ := payload["fecha"].(string)
+		monOrig, _ := payload["moneda_original"].(string)
+		var mOrigPtr *float64
+		if m, ok := payload["monto_original"].(float64); ok {
+			mOrigPtr = &m
+		}
+		var mhPtr *string
+		if mh.Valid {
+			mhPtr = &mh.String
+		}
+		txCreated, err := services.InsertarTransaccionExec(txSQL, monto, tipo, cat, desc, fecha, monOrig, mOrigPtr, mhPtr)
+		if err != nil {
+			_ = txSQL.Rollback()
+			responderCallback(s, client, cbID, "No pude guardar el movimiento.")
+			return
+		}
+		resUpd, _ := txSQL.Exec("UPDATE pending_actions SET status = 'confirmed' WHERE id = ? AND status = 'pending'", draftID)
+		if n, _ := resUpd.RowsAffected(); n != 1 {
+			_ = txSQL.Rollback()
+			responderCallback(s, client, cbID, "Esta vista previa ya fue procesada.")
+			return
+		}
+		_ = txSQL.Commit()
+		ws.Broadcast("transactions_updated", txCreated)
+		resumen, _ := services.ObtenerResumenGeneral(db)
+		emoji := "💸"
+		if txCreated.Tipo == "ingreso" {
+			emoji = "💰"
+		}
+		dTxt := txCreated.Descripcion
+		if dTxt == "" {
+			dTxt = "Sin descripción"
+		}
+		txt := fmt.Sprintf("✅ *Movimiento guardado*\n• %s *%s*: *S/ %.2f* (%s)\n• %s | `%s`\n\n💼 Balance neto actual: *S/ %.2f*", emoji, txCreated.Tipo, txCreated.Monto, txCreated.Categoria, dTxt, txCreated.Fecha, resumen["balance_neto"])
+		responderCallback(s, client, cbID, "Guardado")
+		if messageID > 0 {
+			editarMensajeTelegram(s, client, chatID, messageID, txt, map[string]any{"inline_keyboard": []any{}})
+		}
+		GuardarMensajeHistorial(db, chatID, "assistant", fmt.Sprintf("Confirmado %s S/ %.2f (%s)", txCreated.Tipo, txCreated.Monto, txCreated.Categoria))
+	case "cancel":
+		_, _ = db.Exec("UPDATE pending_actions SET status = 'cancelled' WHERE id = ? AND chat_id = ? AND status = 'pending'", draftID, chatID)
+		responderCallback(s, client, cbID, "Cancelado")
+		if messageID > 0 {
+			editarMensajeTelegram(s, client, chatID, messageID, "❌ *Registro cancelado.*", map[string]any{"inline_keyboard": []any{}})
+		}
+	case "toggle", "setcat":
+		var pStr, warn, status string
+		if err := db.QueryRow("SELECT payload_json, duplicate_warning, status FROM pending_actions WHERE id = ? AND chat_id = ? AND action_type = 'transaction'", draftID, chatID).Scan(&pStr, &warn, &status); err != nil || status != "pending" {
+			return
+		}
+		var payload map[string]any
+		_ = json.Unmarshal([]byte(pStr), &payload)
+		if action == "toggle" {
+			if payload["tipo"] == "egreso" {
+				payload["tipo"] = "ingreso"
+			} else {
+				payload["tipo"] = "egreso"
+			}
+		} else if len(parts) == 4 {
+			for _, c := range models.CategoriasPermitidas {
+				if c == parts[3] {
+					payload["categoria"] = c
+					break
+				}
+			}
+		}
+		b, _ := json.Marshal(payload)
+		_, _ = db.Exec("UPDATE pending_actions SET payload_json = ? WHERE id = ? AND status = 'pending'", string(b), draftID)
+		tipoNow, _ := payload["tipo"].(string)
+		cbTxt := "Cambiado a " + tipoNow
+		if action == "setcat" {
+			cbTxt = fmt.Sprintf("Categoría: %v", payload["categoria"])
+		}
+		responderCallback(s, client, cbID, cbTxt)
+		if messageID > 0 {
+			editarMensajeTelegram(s, client, chatID, messageID, formatearPreviewBorrador(payload, warn), construirTecladoPreview(draftID, tipoNow))
+		}
+	case "cats", "back":
+		var pStr, status string
+		if err := db.QueryRow("SELECT payload_json, status FROM pending_actions WHERE id = ? AND chat_id = ?", draftID, chatID).Scan(&pStr, &status); err != nil || status != "pending" {
+			return
+		}
+		var payload map[string]any
+		_ = json.Unmarshal([]byte(pStr), &payload)
+		responderCallback(s, client, cbID, "")
+		if messageID > 0 {
+			if action == "cats" {
+				editarTecladoTelegram(s, client, chatID, messageID, construirTecladoCategorias(draftID))
+			} else {
+				tipoNow, _ := payload["tipo"].(string)
+				editarTecladoTelegram(s, client, chatID, messageID, construirTecladoPreview(draftID, tipoNow))
+			}
+		}
+	default:
+		responderCallback(s, client, cbID, "")
+	}
+}
+
+func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, cache *services.CurrencyCache, ws *services.WsManager, msg map[string]any) {
+	chatObj, _ := msg["chat"].(map[string]any)
+	chatFloat, ok := chatObj["id"].(float64)
+	if !ok {
+		return
+	}
+	chatID := int64(chatFloat)
+	auth, recien := verificarAutorizacionChat(s, db, chatID)
+	if !auth {
+		EnviarMensajeTelegram(s, client, chatID, "⛔ Este bot funciona en modo personal local y ya está vinculado a otra cuenta.", nil)
+		return
+	}
+	if recien {
+		EnviarMensajeTelegram(s, client, chatID, fmt.Sprintf("🔓 *Chat autorizado en modo local*\nTu `chat_id` es `%d`.", chatID), nil)
+	}
+
+	rawText, _ := msg["text"].(string)
+	rawText = strings.TrimSpace(rawText)
+	_, hasPhoto := msg["photo"]
+	_, hasDoc := msg["document"]
+	_, hasVoice := msg["voice"]
+	if rawText != "" && !hasPhoto && !hasDoc && !hasVoice {
+		cmd := strings.ToLower(strings.Fields(rawText)[0])
+		if cmd == "/start" || cmd == "/ayuda" || cmd == "/help" {
+			EnviarMensajeTelegram(s, client, chatID, "👋 *Bot de Finanzas Local (Go + SQLite)*\n\n• Mándame una *captura* o *PDF* y te mostraré una vista previa con botones antes de guardar.\n• Escríbeme o mándame un audio, ej. _'almuerzo 25 soles'_.\n• Atajo rápido: `/balance` para ver tu saldo al instante.", nil)
+			return
+		}
+		if cmd == "/balance" {
+			if r, err := services.ObtenerResumenGeneral(db); err == nil {
+				EnviarMensajeTelegram(s, client, chatID, fmt.Sprintf("💼 *Resumen actual*\n• Ingresos: *S/ %.2f*\n• Egresos: *S/ %.2f*\n• Balance Neto: *S/ %.2f*", r["total_ingresos"], r["total_egresos"], r["balance_neto"]), nil)
+			}
+			return
+		}
+	}
+
+	srcMsgID := ""
+	if mf, ok := msg["message_id"].(float64); ok {
+		srcMsgID = fmt.Sprintf("%d", int64(mf))
+	}
+
+	if hasPhoto {
+		photos, _ := msg["photo"].([]any)
+		if len(photos) == 0 {
+			return
+		}
+		pick := photos[len(photos)-1].(map[string]any)
+		if len(photos) >= 2 {
+			pick = photos[len(photos)-2].(map[string]any)
+		}
+		bytesData, err := descargarArchivoTelegram(s, client, fmt.Sprint(pick["file_id"]))
+		if err != nil {
+			EnviarMensajeTelegram(s, client, chatID, "⚠️ No pude descargar la imagen de Telegram.", nil)
+			return
+		}
+		caption, _ := msg["caption"].(string)
+		ext, err := services.AnalizarReciboConIA(s, db, client, cache, bytesData, "image/jpeg", caption, "")
+		if err != nil {
+			EnviarMensajeTelegram(s, client, chatID, "⚠️ No pude analizar la captura. Intenta con otra imagen más clara.", nil)
+			return
+		}
+		var mOrig *float64
+		if f, ok := ext["monto_original"].(float64); ok {
+			mOrig = &f
+		}
+		draft, err := CrearBorradorTransaccion(
+			db, chatID, ext["monto"].(float64), ext["tipo"].(string), ext["categoria"].(string),
+			ext["descripcion"].(string), ext["fecha"].(string), ext["moneda_original"].(string),
+			mOrig, ext["media_hash"].(string), ext["duplicate_warning"].(string), srcMsgID, ext["media_hash"].(string),
+		)
+		if err == nil {
+			GuardarMensajeHistorial(db, chatID, "user", strings.TrimSpace("[Captura] "+caption))
+			p := draft["payload"].(map[string]any)
+			EnviarMensajeTelegram(s, client, chatID, formatearPreviewBorrador(p, fmt.Sprint(draft["duplicate_warning"])), construirTecladoPreview(fmt.Sprint(draft["id"]), fmt.Sprint(p["tipo"])))
+		}
+		return
+	}
+
+	if hasDoc {
+		doc, _ := msg["document"].(map[string]any)
+		fname, _ := doc["file_name"].(string)
+		if fname == "" {
+			fname = "comprobante.pdf"
+		}
+		mime, _ := doc["mime_type"].(string)
+		if strings.ToLower(mime) != "application/pdf" && !strings.HasSuffix(strings.ToLower(fname), ".pdf") {
+			EnviarMensajeTelegram(s, client, chatID, "📄 Por ahora solo proceso documentos PDF o imágenes.", nil)
+			return
+		}
+		bytesData, err := descargarArchivoTelegram(s, client, fmt.Sprint(doc["file_id"]))
+		if err != nil {
+			EnviarMensajeTelegram(s, client, chatID, "⚠️ No pude descargar el PDF.", nil)
+			return
+		}
+		caption, _ := msg["caption"].(string)
+		ext, err := services.AnalizarReciboConIA(s, db, client, cache, bytesData, "application/pdf", caption, fname)
+		if err != nil {
+			EnviarMensajeTelegram(s, client, chatID, "⚠️ No pude procesar el PDF.", nil)
+			return
+		}
+		var mOrig *float64
+		if f, ok := ext["monto_original"].(float64); ok {
+			mOrig = &f
+		}
+		draft, err := CrearBorradorTransaccion(
+			db, chatID, ext["monto"].(float64), ext["tipo"].(string), ext["categoria"].(string),
+			ext["descripcion"].(string), ext["fecha"].(string), ext["moneda_original"].(string),
+			mOrig, ext["media_hash"].(string), ext["duplicate_warning"].(string), srcMsgID, ext["media_hash"].(string),
+		)
+		if err == nil {
+			GuardarMensajeHistorial(db, chatID, "user", fmt.Sprintf("[PDF: %s]", fname))
+			p := draft["payload"].(map[string]any)
+			EnviarMensajeTelegram(s, client, chatID, formatearPreviewBorrador(p, fmt.Sprint(draft["duplicate_warning"])), construirTecladoPreview(fmt.Sprint(draft["id"]), fmt.Sprint(p["tipo"])))
+		}
+		return
+	}
+
+	texto := rawText
+	prefixVoz := ""
+	if hasVoice {
+		voice, _ := msg["voice"].(map[string]any)
+		audioBytes, err := descargarArchivoTelegram(s, client, fmt.Sprint(voice["file_id"]))
+		if err != nil {
+			return
+		}
+		mime, _ := voice["mime_type"].(string)
+		if mime == "" {
+			mime = "audio/ogg"
+		}
+		tr, err := TranscribirAudioOpenAI(s, client, audioBytes, mime)
+		if err != nil || tr == "" {
+			EnviarMensajeTelegram(s, client, chatID, "🎙️ No logré entender el audio.", nil)
+			return
+		}
+		prefixVoz = fmt.Sprintf("🎙️ *Entendí:* \"%s\"\n\n", tr)
+		texto = tr
+	}
+
+	if texto == "" {
+		EnviarMensajeTelegram(s, client, chatID, "Envíame un texto, nota de voz, foto/captura o PDF.", nil)
+		return
+	}
+
+	reply, drafts, suppress, err := EjecutarAgenteTexto(s, db, client, cache, ws, chatID, texto, srcMsgID)
+	if err != nil {
+		EnviarMensajeTelegram(s, client, chatID, "⚠️ Ocurrió un error al procesar tu mensaje. Intenta de nuevo en unos segundos.", nil)
+		return
+	}
+	if suppress && len(drafts) == 0 {
+		EnviarMensajeTelegram(s, client, chatID, "ℹ️ Esta solicitud ya tiene una vista previa; no se creó otra.", nil)
+		return
+	}
+	GuardarMensajeHistorial(db, chatID, "user", texto)
+	if len(drafts) > 0 {
+		for i, d := range drafts {
+			if d["kind"] == "subscription" {
+				p := d["payload"].(map[string]any)
+				did := fmt.Sprint(d["id"])
+				txt := fmt.Sprintf("🧾 *Vista previa de suscripción*\n• Servicio: *%v*\n• Importe: *%v %.2f*\n• Próximo cobro: `%v`\n\nNo se realizará ningún cargo automático. ¿La guardo?", p["service_name"], p["currency"], p["amount"], p["next_due"])
+				kb := map[string]any{"inline_keyboard": [][]map[string]any{{{"text": "✅ Confirmar suscripción", "callback_data": "sub:create:confirm:" + did}, {"text": "❌ Cancelar", "callback_data": "sub:create:cancel:" + did}}}}
+				EnviarMensajeTelegram(s, client, chatID, txt, kb)
+			} else {
+				p := d["payload"].(map[string]any)
+				pfx := ""
+				if i == 0 {
+					pfx = prefixVoz
+				}
+				EnviarMensajeTelegram(s, client, chatID, pfx+formatearPreviewBorrador(p, fmt.Sprint(d["duplicate_warning"])), construirTecladoPreview(fmt.Sprint(d["id"]), fmt.Sprint(p["tipo"])))
+			}
+		}
+		GuardarMensajeHistorial(db, chatID, "assistant", fmt.Sprintf("Vista previa enviada (%d acción/acciones).", len(drafts)))
+		return
+	}
+	if reply == "" {
+		reply = "Listo."
+	}
+	GuardarMensajeHistorial(db, chatID, "assistant", reply)
+	EnviarMensajeTelegram(s, client, chatID, prefixVoz+reply, nil)
+}
+
+func RunTelegramPolling(ctx context.Context, s config.Settings, db *sql.DB, client *http.Client, cache *services.CurrencyCache, ws *services.WsManager) {
+	if !s.TelegramConfigured() {
+		log.Println("Polling de Telegram omitido: falta TELEGRAM_BOT_TOKEN en .env")
+		return
+	}
+	_, _ = client.Post(s.TelegramAPIURL()+"/deleteWebhook", "application/json", strings.NewReader(`{"drop_pending_updates":false}`))
+	log.Println("Telegram Long Polling iniciado (Go).")
+	var offset int64 = 0
+
+	for {
+		select {
+		case <-ctx.Done():
+			log.Println("Telegram Long Polling detenido (Go).")
+			return
+		default:
+		}
+		url := fmt.Sprintf("%s/getUpdates?offset=%d&timeout=25&allowed_updates=%%5B%%22message%%22,%%22callback_query%%22%%5D", s.TelegramAPIURL(), offset)
+		req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
+		resp, err := client.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			time.Sleep(3 * time.Second)
+			continue
+		}
+		var body struct {
+			Result []map[string]any `json:"result"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&body)
+		_ = resp.Body.Close()
+
+		for _, upd := range body.Result {
+			if uid, ok := upd["update_id"].(float64); ok && int64(uid)+1 > offset {
+				offset = int64(uid) + 1
+			}
+			u := upd
+			if cb, ok := u["callback_query"].(map[string]any); ok {
+				go manejarCallbackQuery(s, db, client, cache, ws, cb)
+			} else if msg, ok := u["message"].(map[string]any); ok {
+				go manejarMensajeTelegram(s, db, client, cache, ws, msg)
+			}
+		}
+	}
+}

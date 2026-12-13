@@ -1,0 +1,694 @@
+package bot
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"strings"
+
+	"finanzas-bot/internal/config"
+	"finanzas-bot/internal/models"
+	"finanzas-bot/internal/services"
+)
+
+func sha256Str(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func SubscriptionActionKey(serviceName, planName string) string {
+	return sha256Str(strings.ToLower(strings.TrimSpace(serviceName)) + "\x1f" + strings.ToLower(strings.TrimSpace(planName)))
+}
+
+func TransactionActionKey(tipo string, monto float64, categoria, descripcion, fecha string) string {
+	return sha256Str(fmt.Sprintf(
+		"%s\x1f%.2f\x1f%s\x1f%s\x1f%s",
+		strings.ToLower(strings.TrimSpace(tipo)),
+		math.Round(monto*100)/100,
+		strings.ToLower(strings.TrimSpace(categoria)),
+		strings.ToLower(strings.TrimSpace(descripcion)),
+		strings.TrimSpace(fecha),
+	))
+}
+
+func CrearBorradorTransaccion(
+	db *sql.DB,
+	chatID int64,
+	monto float64,
+	tipo, categoria, descripcion, fecha, monedaOriginal string,
+	montoOriginal *float64,
+	mediaHash, duplicateWarning, sourceMessageID, sourceActionKey string,
+) (map[string]any, error) {
+	tipoClean := strings.ToLower(strings.TrimSpace(tipo))
+	catClean := services.NormalizarCategoria(categoria, tipoClean)
+	fechaStr := strings.TrimSpace(fecha)
+	if fechaStr == "" {
+		fechaStr = config.LimaTodayStr()
+	}
+	montoR := math.Round(monto*100) / 100
+	mOrig := montoR
+	if montoOriginal != nil {
+		mOrig = *montoOriginal
+	}
+	payload := map[string]any{
+		"monto":           montoR,
+		"tipo":            tipoClean,
+		"categoria":       catClean,
+		"descripcion":     strings.TrimSpace(descripcion),
+		"fecha":           fechaStr,
+		"moneda_original": strings.ToUpper(strings.TrimSpace(monedaOriginal)),
+		"monto_original":  mOrig,
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if sourceMessageID != "" && sourceActionKey != "" {
+		var eid, payloadStr, dupW, status string
+		var mh sql.NullString
+		err := tx.QueryRow(
+			`SELECT id, payload_json, media_hash, duplicate_warning, status
+			 FROM pending_actions
+			 WHERE chat_id = ? AND action_type = 'transaction'
+			   AND source_message_id = ? AND source_action_key = ?`,
+			chatID, sourceMessageID, sourceActionKey,
+		).Scan(&eid, &payloadStr, &mh, &dupW, &status)
+		if err == nil {
+			_ = tx.Commit()
+			var pMap map[string]any
+			_ = json.Unmarshal([]byte(payloadStr), &pMap)
+			return map[string]any{
+				"id": eid, "chat_id": chatID, "kind": "transaction",
+				"payload": pMap, "media_hash": mh.String,
+				"duplicate_warning": dupW, "status": status, "already_exists": true,
+			}, nil
+		}
+	}
+
+	draftID := services.NewShortID(12)
+	nowIso := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
+	pBytes, _ := json.Marshal(payload)
+	var mhArg, smArg, akArg any
+	if mediaHash != "" {
+		mhArg = mediaHash
+	}
+	if sourceMessageID != "" {
+		smArg = sourceMessageID
+	}
+	if sourceActionKey != "" {
+		akArg = sourceActionKey
+	}
+	_, err = tx.Exec(
+		`INSERT INTO pending_actions (id, chat_id, action_type, payload_json, media_hash, duplicate_warning, status, created_at, source_message_id, source_action_key)
+		 VALUES (?, ?, 'transaction', ?, ?, ?, 'pending', ?, ?, ?)`,
+		draftID, chatID, string(pBytes), mhArg, duplicateWarning, nowIso, smArg, akArg,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	return map[string]any{
+		"id": draftID, "chat_id": chatID, "kind": "transaction",
+		"payload": payload, "media_hash": mediaHash,
+		"duplicate_warning": duplicateWarning, "status": "pending",
+	}, nil
+}
+
+func OpenAIToolDefinitions() []map[string]any {
+	return []map[string]any{
+		{"type": "function", "function": map[string]any{"name": "proponer_transaccion", "description": "Prepara una vista previa de transacción para confirmar en Telegram.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"monto": map[string]any{"type": "number"}, "tipo": map[string]any{"type": "string", "enum": []string{"ingreso", "egreso"}}, "categoria": map[string]any{"type": "string"}, "descripcion": map[string]any{"type": "string"}, "fecha": map[string]any{"type": "string"}, "moneda": map[string]any{"type": "string"}}, "required": []string{"monto", "tipo", "categoria"}}}},
+		{"type": "function", "function": map[string]any{"name": "consultar_balance_actual", "description": "Consulta el balance general.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}},
+		{"type": "function", "function": map[string]any{"name": "listar_movimientos_recientes", "description": "Lista movimientos recientes.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"limite": map[string]any{"type": "integer"}}}}},
+		{"type": "function", "function": map[string]any{"name": "buscar_transaccion_extrema", "description": "Encuentra el ingreso o egreso mayor o menor.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"tipo": map[string]any{"type": "string"}, "orden": map[string]any{"type": "string"}}}}},
+		{"type": "function", "function": map[string]any{"name": "obtener_resumen_por_categorias", "description": "Desglose por categoría.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}},
+		{"type": "function", "function": map[string]any{"name": "ejecutar_consulta_financiera", "description": "Búsqueda filtrada de transacciones.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"fecha_inicio": map[string]any{"type": "string"}, "fecha_fin": map[string]any{"type": "string"}, "tipo": map[string]any{"type": "string"}, "categoria": map[string]any{"type": "string"}, "texto_buscar": map[string]any{"type": "string"}, "monto_minimo": map[string]any{"type": "number"}, "monto_maximo": map[string]any{"type": "number"}}}}},
+		{"type": "function", "function": map[string]any{"name": "registrar_deuda", "description": "Registra deuda ('debo' o 'me_deben').", "parameters": map[string]any{"type": "object", "properties": map[string]any{"persona": map[string]any{"type": "string"}, "monto": map[string]any{"type": "number"}, "tipo": map[string]any{"type": "string"}, "descripcion": map[string]any{"type": "string"}}, "required": []string{"persona", "monto", "tipo"}}}},
+		{"type": "function", "function": map[string]any{"name": "listar_deudas", "description": "Lista deudas activas.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}},
+		{"type": "function", "function": map[string]any{"name": "registrar_recordatorio", "description": "Programa un recordatorio YYYY-MM-DD.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"titulo": map[string]any{"type": "string"}, "fecha": map[string]any{"type": "string"}, "descripcion": map[string]any{"type": "string"}}, "required": []string{"titulo", "fecha"}}}},
+		{"type": "function", "function": map[string]any{"name": "listar_recordatorios", "description": "Lista recordatorios pendientes.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}},
+		{"type": "function", "function": map[string]any{"name": "calcular_fecha_relativa", "description": "Calcula fecha YYYY-MM-DD relativa a hoy en Lima.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"dias_diferencia": map[string]any{"type": "integer"}}}}},
+		{"type": "function", "function": map[string]any{"name": "obtener_tipo_cambio", "description": "Consulta tipo de cambio.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"moneda_origen": map[string]any{"type": "string"}, "moneda_destino": map[string]any{"type": "string"}, "fecha": map[string]any{"type": "string"}}}}},
+		{"type": "function", "function": map[string]any{"name": "guardar_dato_perfil", "description": "Guarda preferencia del usuario.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"clave": map[string]any{"type": "string"}, "valor": map[string]any{"type": "string"}}, "required": []string{"clave", "valor"}}}},
+		{"type": "function", "function": map[string]any{"name": "obtener_datos_perfil", "description": "Lista preferencias guardadas.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}},
+		{"type": "function", "function": map[string]any{"name": "proponer_suscripcion", "description": "Prepara vista previa de suscripción.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"service_name": map[string]any{"type": "string"}, "amount": map[string]any{"type": "number"}, "next_due": map[string]any{"type": "string"}, "currency": map[string]any{"type": "string"}, "billing_interval": map[string]any{"type": "integer"}, "billing_unit": map[string]any{"type": "string"}, "plan_name": map[string]any{"type": "string"}, "category": map[string]any{"type": "string"}, "reminder_days_before": map[string]any{"type": "integer"}, "notes": map[string]any{"type": "string"}}, "required": []string{"service_name", "amount"}}}},
+		{"type": "function", "function": map[string]any{"name": "consultar_suscripciones", "description": "Lista servicios suscritos.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}},
+		{"type": "function", "function": map[string]any{"name": "resumen_gasto_suscripciones", "description": "Equivalente mensual y próximos cobros.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}},
+		{"type": "function", "function": map[string]any{"name": "actualizar_estado_suscripcion", "description": "Pausa, reactiva o cancela una suscripción.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"service_name": map[string]any{"type": "string"}, "status": map[string]any{"type": "string"}}, "required": []string{"service_name", "status"}}}},
+		{"type": "function", "function": map[string]any{"name": "confirmar_pago_suscripcion", "description": "Registra un pago confirmado de suscripción.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"service_name": map[string]any{"type": "string"}, "amount": map[string]any{"type": "number"}, "currency": map[string]any{"type": "string"}}, "required": []string{"service_name"}}}},
+	}
+}
+
+type ToolContext struct {
+	Settings              config.Settings
+	DB                    *sql.DB
+	HTTPClient            *http.Client
+	CurrencyCache         *services.CurrencyCache
+	WsManager             *services.WsManager
+	ChatID                int64
+	SourceMessageID       string
+	Drafts                []map[string]any
+	ConfirmationRequested bool
+	SuppressReply         bool
+	DirectActionResults   []string
+}
+
+func argStr(args map[string]any, key, def string) string {
+	if v, ok := args[key].(string); ok {
+		return v
+	}
+	return def
+}
+
+func argFloat(args map[string]any, key float64Key) (float64, bool) {
+	v, ok := args[string(key)].(float64)
+	return v, ok
+}
+
+type float64Key string
+
+func findSubscriptionByService(db *sql.DB, serviceName string) (map[string]any, []map[string]any, error) {
+	q := strings.ToLower(strings.TrimSpace(serviceName))
+	all, err := services.ListarSuscripciones(db)
+	if err != nil {
+		return nil, nil, err
+	}
+	var active []map[string]any
+	for _, r := range all {
+		if r["status"] != "cancelled" {
+			active = append(active, r)
+		}
+	}
+	var matches []map[string]any
+	for _, r := range active {
+		if strings.ToLower(fmt.Sprint(r["service_name"])) == q {
+			matches = append(matches, r)
+		}
+	}
+	if len(matches) == 0 {
+		for _, r := range active {
+			if strings.Contains(strings.ToLower(fmt.Sprint(r["service_name"])), q) {
+				matches = append(matches, r)
+			}
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0], matches, nil
+	}
+	return nil, matches, nil
+}
+
+func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
+	switch name {
+	case "proponer_transaccion":
+		monto, _ := argFloat(args, "monto")
+		if monto <= 0 {
+			return "Error: El monto debe ser mayor a cero."
+		}
+		tipoClean := strings.ToLower(strings.TrimSpace(argStr(args, "tipo", "")))
+		if tipoClean != "ingreso" && tipoClean != "egreso" {
+			return "Error: El tipo debe ser 'ingreso' o 'egreso'."
+		}
+		fechaStr := strings.TrimSpace(argStr(args, "fecha", ""))
+		if fechaStr == "" {
+			fechaStr = config.LimaTodayStr()
+		}
+		if _, err := models.ParseISODate(fechaStr); err != nil {
+			return "Error: La fecha debe tener formato YYYY-MM-DD."
+		}
+		categoria := argStr(args, "categoria", "Otros")
+		monedaClean := strings.ToUpper(strings.TrimSpace(argStr(args, "moneda", "PEN")))
+		if monedaClean == "" {
+			monedaClean = "PEN"
+		}
+		descClean := strings.TrimSpace(argStr(args, "descripcion", ""))
+		montoPen := monto
+		if monedaClean != "PEN" {
+			tasa := services.ConsultarTipoCambio(ctx.HTTPClient, ctx.CurrencyCache, monedaClean, "PEN", fechaStr)
+			montoPen = math.Round(monto*tasa*100) / 100
+			descClean = strings.TrimSpace(fmt.Sprintf("%s [Equiv. a %s %.2f T.C. %.4f]", descClean, monedaClean, monto, tasa))
+		}
+		dupMsg := ""
+		if dup, _ := services.BuscarDuplicadoReciente(ctx.DB, montoPen, tipoClean, fechaStr); dup != nil {
+			dupMsg = fmt.Sprintf("Ya existe un %v el %v por S/ %.2f (%v).", dup["tipo"], dup["fecha"], dup["monto"], dup["descripcion"])
+		}
+		actKey := TransactionActionKey(tipoClean, montoPen, categoria, descClean, fechaStr)
+		draft, err := CrearBorradorTransaccion(
+			ctx.DB, ctx.ChatID, montoPen, tipoClean, categoria, descClean, fechaStr,
+			monedaClean, &monto, "", dupMsg, ctx.SourceMessageID, actKey,
+		)
+		if err != nil {
+			return fmt.Sprintf("Error creando vista previa: %v", err)
+		}
+		if draft["already_exists"] == true {
+			ctx.ConfirmationRequested = true
+			ctx.SuppressReply = true
+			b, _ := json.Marshal(map[string]any{"estado": "accion_ya_procesada", "draft_id": draft["id"], "status": draft["status"]})
+			return string(b)
+		}
+		ctx.Drafts = append(ctx.Drafts, draft)
+		p := draft["payload"].(map[string]any)
+		b, _ := json.Marshal(map[string]any{
+			"estado": "vista_previa_creada", "draft_id": draft["id"],
+			"monto": p["monto"], "tipo": p["tipo"], "categoria": p["categoria"],
+			"descripcion": p["descripcion"], "fecha": p["fecha"], "duplicate_warning": dupMsg,
+		})
+		return string(b)
+
+	case "consultar_balance_actual":
+		res, err := services.ObtenerResumenGeneral(ctx.DB)
+		if err != nil {
+			return fmt.Sprintf("Error: %v", err)
+		}
+		return fmt.Sprintf("Balance Actual:\n- Total Ingresos: S/ %.2f\n- Total Egresos: S/ %.2f\n- Balance Neto: S/ %.2f",
+			res["total_ingresos"], res["total_egresos"], res["balance_neto"])
+
+	case "listar_movimientos_recientes":
+		limite := 5
+		if l, ok := argFloat(args, "limite"); ok {
+			limite = int(l)
+		}
+		if limite < 1 {
+			limite = 1
+		} else if limite > 25 {
+			limite = 25
+		}
+		rows, err := services.ListarTransaccionesDB(ctx.DB, limite)
+		if err != nil || len(rows) == 0 {
+			return "No tienes movimientos registrados todavía."
+		}
+		var lines []string
+		for _, r := range rows {
+			s := "-"
+			if r.Tipo == "ingreso" {
+				s = "+"
+			}
+			d := ""
+			if r.Descripcion != "" {
+				d = " (" + r.Descripcion + ")"
+			}
+			lines = append(lines, fmt.Sprintf("- [%s] %sS/ %.2f | %s%s", r.Fecha, s, r.Monto, r.Categoria, d))
+		}
+		return strings.Join(lines, "\n")
+
+	case "buscar_transaccion_extrema":
+		tipo := strings.ToLower(strings.TrimSpace(argStr(args, "tipo", "egreso")))
+		if tipo != "ingreso" && tipo != "egreso" {
+			return "Error: tipo debe ser 'ingreso' o 'egreso'."
+		}
+		orden := strings.ToLower(strings.TrimSpace(argStr(args, "orden", "mayor")))
+		ordSQL := "DESC"
+		if orden == "menor" {
+			ordSQL = "ASC"
+		}
+		var f, c, d string
+		var m float64
+		err := ctx.DB.QueryRow(
+			fmt.Sprintf("SELECT fecha, categoria, monto, descripcion FROM transactions WHERE deleted_at IS NULL AND tipo = ? ORDER BY monto %s LIMIT 1", ordSQL),
+			tipo,
+		).Scan(&f, &c, &m, &d)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Sprintf("No hay transacciones de tipo %s registradas.", tipo)
+		}
+		if d == "" {
+			d = "Sin descripción"
+		}
+		return fmt.Sprintf("El %s %s fue el %s en '%s' por S/ %.2f (%s).", tipo, orden, f, c, m, d)
+
+	case "obtener_resumen_por_categorias":
+		res, err := services.ObtenerResumenGeneral(ctx.DB)
+		if err != nil {
+			return "No hay datos categorizados aún."
+		}
+		cats, _ := res["categorias"].(map[string]map[string]any)
+		if len(cats) == 0 {
+			return "No hay datos categorizados aún."
+		}
+		lines := []string{"Desglose por categorías:"}
+		for cat, info := range cats {
+			lines = append(lines, fmt.Sprintf("- %s: Ingresos S/ %.2f | Egresos S/ %.2f (%v mov.)", cat, info["ingresos"], info["egresos"], info["count"]))
+		}
+		return strings.Join(lines, "\n")
+
+	case "ejecutar_consulta_financiera":
+		var minP, maxP *float64
+		if v, ok := argFloat(args, "monto_minimo"); ok {
+			minP = &v
+		}
+		if v, ok := argFloat(args, "monto_maximo"); ok {
+			maxP = &v
+		}
+		rows, err := services.BuscarTransaccionesDB(
+			ctx.DB,
+			argStr(args, "fecha_inicio", ""), argStr(args, "fecha_fin", ""),
+			argStr(args, "categoria", ""), minP, maxP,
+			argStr(args, "tipo", ""), argStr(args, "texto_buscar", ""), 25,
+		)
+		if err != nil || len(rows) == 0 {
+			return "No se encontraron transacciones con esos filtros."
+		}
+		total := 0.0
+		for _, r := range rows {
+			total += r.Monto
+		}
+		lines := []string{fmt.Sprintf("Encontrados %d movimientos (Suma: S/ %.2f):", len(rows), total)}
+		for i, r := range rows {
+			if i >= 15 {
+				break
+			}
+			s := "-"
+			if r.Tipo == "ingreso" {
+				s = "+"
+			}
+			lines = append(lines, fmt.Sprintf("- [%s] %sS/ %.2f | %s - %s", r.Fecha, s, r.Monto, r.Categoria, r.Descripcion))
+		}
+		return strings.Join(lines, "\n")
+
+	case "registrar_deuda":
+		monto, _ := argFloat(args, "monto")
+		if monto <= 0 {
+			return "Error: El monto debe ser positivo."
+		}
+		tipo := strings.ToLower(strings.TrimSpace(argStr(args, "tipo", "")))
+		if tipo != "debo" && tipo != "me_deben" {
+			return "Error: tipo debe ser 'debo' o 'me_deben'."
+		}
+		persona := strings.TrimSpace(argStr(args, "persona", ""))
+		desc := strings.TrimSpace(argStr(args, "descripcion", ""))
+		id := services.NewShortID(16)
+		now := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
+		_, _ = ctx.DB.Exec("INSERT INTO debts (id, persona, monto, tipo, descripcion, fecha_registro, activo) VALUES (?, ?, ?, ?, ?, ?, 1)", id, persona, monto, tipo, desc, now)
+		ctx.WsManager.Broadcast("debts_updated", map[string]any{"id": id})
+		lbl := persona + " te debe"
+		if tipo == "debo" {
+			lbl = "Le debes a " + persona
+		}
+		if desc == "" {
+			desc = "Sin detalle"
+		}
+		return fmt.Sprintf("Deuda registrada: %s S/ %.2f (%s).", lbl, monto, desc)
+
+	case "listar_deudas":
+		rows, err := ctx.DB.Query("SELECT persona, monto, tipo, descripcion FROM debts WHERE activo = 1 ORDER BY fecha_registro DESC")
+		if err != nil {
+			return "Error consultando deudas."
+		}
+		defer rows.Close()
+		var lines []string
+		for rows.Next() {
+			var p, t, d string
+			var m float64
+			if rows.Scan(&p, &m, &t, &d) == nil {
+				lbl := "Te debe"
+				if t == "debo" {
+					lbl = "Debes a"
+				}
+				desc := ""
+				if d != "" {
+					desc = " (" + d + ")"
+				}
+				lines = append(lines, fmt.Sprintf("- %s %s: S/ %.2f%s", lbl, p, m, desc))
+			}
+		}
+		if len(lines) == 0 {
+			return "No tienes deudas activas registradas."
+		}
+		return strings.Join(lines, "\n")
+
+	case "registrar_recordatorio":
+		fecha := strings.TrimSpace(argStr(args, "fecha", ""))
+		if _, err := models.ParseISODate(fecha); err != nil {
+			return "Error: La fecha del recordatorio debe tener formato YYYY-MM-DD."
+		}
+		titulo := strings.TrimSpace(argStr(args, "titulo", ""))
+		desc := strings.TrimSpace(argStr(args, "descripcion", ""))
+		id := services.NewShortID(16)
+		now := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
+		_, _ = ctx.DB.Exec("INSERT INTO reminders (id, titulo, fecha, descripcion, fecha_registro, activo, notificado) VALUES (?, ?, ?, ?, ?, 1, 0)", id, titulo, fecha, desc, now)
+		ctx.WsManager.Broadcast("reminders_updated", map[string]any{"id": id})
+		return fmt.Sprintf("Recordatorio programado: '%s' para el %s.", titulo, fecha)
+
+	case "listar_recordatorios":
+		rows, err := ctx.DB.Query("SELECT titulo, fecha, descripcion FROM reminders WHERE activo = 1 ORDER BY fecha ASC")
+		if err != nil {
+			return "Error consultando recordatorios."
+		}
+		defer rows.Close()
+		var lines []string
+		for rows.Next() {
+			var t, f, d string
+			if rows.Scan(&t, &f, &d) == nil {
+				desc := ""
+				if d != "" {
+					desc = " (" + d + ")"
+				}
+				lines = append(lines, fmt.Sprintf("- [%s] %s%s", f, t, desc))
+			}
+		}
+		if len(lines) == 0 {
+			return "No tienes recordatorios pendientes."
+		}
+		return strings.Join(lines, "\n")
+
+	case "calcular_fecha_relativa":
+		dias := 0
+		if d, ok := argFloat(args, "dias_diferencia"); ok {
+			dias = int(d)
+		}
+		return config.LimaNow().AddDate(0, 0, dias).Format("2006-01-02")
+
+	case "obtener_tipo_cambio":
+		orig := argStr(args, "moneda_origen", "USD")
+		dest := argStr(args, "moneda_destino", "PEN")
+		tasa := services.ConsultarTipoCambio(ctx.HTTPClient, ctx.CurrencyCache, orig, dest, argStr(args, "fecha", ""))
+		return fmt.Sprintf("1 %s = %.4f %s", strings.ToUpper(orig), tasa, strings.ToUpper(dest))
+
+	case "guardar_dato_perfil":
+		k := strings.TrimSpace(argStr(args, "clave", ""))
+		v := strings.TrimSpace(argStr(args, "valor", ""))
+		_, _ = ctx.DB.Exec("INSERT OR REPLACE INTO user_profile (clave, valor, updated_at) VALUES (?, ?, ?)", k, v, config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00"))
+		return fmt.Sprintf("Preferencia guardada: %s = %s", k, v)
+
+	case "obtener_datos_perfil":
+		rows, err := ctx.DB.Query("SELECT clave, valor FROM user_profile ORDER BY clave ASC")
+		if err != nil {
+			return "Error consultando perfil."
+		}
+		defer rows.Close()
+		var lines []string
+		for rows.Next() {
+			var k, v string
+			if rows.Scan(&k, &v) == nil {
+				lines = append(lines, fmt.Sprintf("- %s: %s", k, v))
+			}
+		}
+		if len(lines) == 0 {
+			return "No hay preferencias guardadas aún."
+		}
+		return strings.Join(lines, "\n")
+
+	case "proponer_suscripcion":
+		nextDue := strings.TrimSpace(argStr(args, "next_due", ""))
+		if nextDue == "" {
+			return "Para preparar la suscripción necesito saber la próxima fecha de cobro (YYYY-MM-DD)."
+		}
+		monto, _ := argFloat(args, "amount")
+		iv := 1
+		if f, ok := argFloat(args, "billing_interval"); ok {
+			iv = int(f)
+		}
+		rem := 3
+		if f, ok := argFloat(args, "reminder_days_before"); ok {
+			rem = int(f)
+		}
+		in := models.SuscripcionInput{
+			ServiceName:        argStr(args, "service_name", ""),
+			PlanName:           argStr(args, "plan_name", ""),
+			Amount:             monto,
+			Currency:           argStr(args, "currency", "PEN"),
+			BillingInterval:    iv,
+			BillingUnit:        argStr(args, "billing_unit", "month"),
+			NextDue:            nextDue,
+			Category:           argStr(args, "category", "Entretenimiento"),
+			ReminderDaysBefore: &rem,
+			Notes:              argStr(args, "notes", ""),
+		}
+		prep, err := services.PrepareSubscription(in)
+		if err != nil {
+			return fmt.Sprintf("No pude preparar la suscripción: %v", err)
+		}
+		actKey := SubscriptionActionKey(prep.ServiceName, prep.PlanName)
+		prepBytes, _ := json.Marshal(prep)
+		now := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
+
+		tx, err := ctx.DB.Begin()
+		if err != nil {
+			return "Error iniciando transacción."
+		}
+		var draftID, exStatus string
+		if ctx.SourceMessageID != "" {
+			_ = tx.QueryRow(
+				"SELECT id, status FROM pending_actions WHERE chat_id = ? AND action_type = 'subscription_create' AND source_message_id = ? AND source_action_key = ?",
+				ctx.ChatID, ctx.SourceMessageID, actKey,
+			).Scan(&draftID, &exStatus)
+		}
+		if draftID != "" {
+			if exStatus == "pending" {
+				_, _ = tx.Exec("UPDATE pending_actions SET payload_json = ? WHERE id = ? AND status = 'pending'", string(prepBytes), draftID)
+			}
+		} else {
+			draftID = services.NewShortID(12)
+			var smArg any
+			if ctx.SourceMessageID != "" {
+				smArg = ctx.SourceMessageID
+			}
+			_, _ = tx.Exec(
+				"INSERT INTO pending_actions (id, chat_id, action_type, payload_json, status, created_at, source_message_id, source_action_key) VALUES (?, ?, 'subscription_create', ?, 'pending', ?, ?, ?)",
+				draftID, ctx.ChatID, string(prepBytes), now, smArg, actKey,
+			)
+		}
+		_ = tx.Commit()
+		ctx.ConfirmationRequested = true
+		if exStatus == "confirmed" || exStatus == "cancelled" {
+			ctx.SuppressReply = true
+			b, _ := json.Marshal(map[string]any{"estado": "accion_ya_procesada", "draft_id": draftID, "status": exStatus})
+			return string(b)
+		}
+		if exStatus == "pending" {
+			ctx.SuppressReply = true
+		} else {
+			var pMap map[string]any
+			_ = json.Unmarshal(prepBytes, &pMap)
+			ctx.Drafts = append(ctx.Drafts, map[string]any{
+				"id": draftID, "chat_id": ctx.ChatID, "kind": "subscription",
+				"source_action_key": actKey, "payload": pMap, "status": "pending",
+			})
+		}
+		b, _ := json.Marshal(map[string]any{
+			"estado": "vista_previa_suscripcion", "draft_id": draftID,
+			"service_name": prep.ServiceName, "amount": prep.Amount, "currency": prep.Currency, "next_due": prep.NextDue,
+		})
+		return string(b)
+
+	case "consultar_suscripciones":
+		rows, err := services.ListarSuscripciones(ctx.DB)
+		if err != nil || len(rows) == 0 {
+			return "Todavía no tienes suscripciones registradas."
+		}
+		var lines []string
+		for _, r := range rows {
+			if r["status"] == "cancelled" {
+				continue
+			}
+			plan := ""
+			if p, _ := r["plan_name"].(string); p != "" {
+				plan = " (" + p + ")"
+			}
+			st := "pausada"
+			if r["status"] == "active" {
+				st = "activa"
+			}
+			lines = append(lines, fmt.Sprintf("- %v%s: %v %.2f; próximo cobro %v (%s)", r["service_name"], plan, r["currency"], r["amount"], r["next_due"], st))
+		}
+		if len(lines) == 0 {
+			return "No tienes suscripciones activas o pausadas."
+		}
+		return strings.Join(lines, "\n")
+
+	case "resumen_gasto_suscripciones":
+		s, err := services.ResumenSuscripciones(ctx.DB)
+		if err != nil {
+			return fmt.Sprintf("Error: %v", err)
+		}
+		cnt, _ := s["active_count"].(int)
+		if cnt == 0 {
+			return "No tienes suscripciones activas registradas."
+		}
+		mt, _ := s["monthly_totals"].(map[string]float64)
+		var parts []string
+		for c, a := range mt {
+			parts = append(parts, fmt.Sprintf("%s %.2f/mes", c, a))
+		}
+		return fmt.Sprintf("Tienes %d suscripciones activas. Equivalente mensual: %s. Próximas en 7 días: %v; en 30 días: %v.",
+			cnt, strings.Join(parts, " · "), s["upcoming_7_days"], s["upcoming_30_days"])
+
+	case "actualizar_estado_suscripcion":
+		service := argStr(args, "service_name", "")
+		single, matches, err := findSubscriptionByService(ctx.DB, service)
+		if err != nil {
+			return "Error consultando suscripciones."
+		}
+		if single == nil {
+			if len(matches) > 0 {
+				return "Hay varias coincidencias; indica cuál servicio o plan quieres cambiar."
+			}
+			return fmt.Sprintf("No encontré una suscripción llamada %s.", service)
+		}
+		st := strings.ToLower(strings.TrimSpace(argStr(args, "status", "")))
+		aliases := map[string]string{"pausada": "paused", "pausar": "paused", "activa": "active", "reanudar": "active", "cancelada": "cancelled", "cancelar": "cancelled"}
+		if mapped, ok := aliases[st]; ok {
+			st = mapped
+		}
+		updated, err := services.CambiarEstadoSuscripcion(ctx.DB, fmt.Sprint(single["id"]), st)
+		if err != nil {
+			return err.Error()
+		}
+		ctx.WsManager.Broadcast("subscriptions_updated", updated)
+		labels := map[string]string{"active": "activa", "paused": "pausada", "cancelled": "cancelada"}
+		msg := fmt.Sprintf("%v quedó %s.", updated["service_name"], labels[st])
+		ctx.DirectActionResults = append(ctx.DirectActionResults, msg)
+		return msg
+
+	case "confirmar_pago_suscripcion":
+		service := argStr(args, "service_name", "")
+		single, matches, err := findSubscriptionByService(ctx.DB, service)
+		if err != nil {
+			return "Error consultando suscripciones."
+		}
+		if single == nil {
+			if len(matches) > 0 {
+				return "Hay varias coincidencias; indica el plan exacto antes de registrar el pago."
+			}
+			return fmt.Sprintf("No encontré una suscripción llamada %s.", service)
+		}
+		var amtPtr *float64
+		if a, ok := argFloat(args, "amount"); ok {
+			amtPtr = &a
+		}
+		var curPtr *string
+		if c := argStr(args, "currency", ""); c != "" {
+			curPtr = &c
+		}
+		res, err := services.MarcarSuscripcionPagada(
+			ctx.DB, ctx.HTTPClient, ctx.CurrencyCache, fmt.Sprint(single["id"]),
+			amtPtr, curPtr, nil, nil, ctx.SourceMessageID,
+		)
+		if err != nil {
+			return fmt.Sprintf("No pude registrar el pago: %v", err)
+		}
+		if res["status"] == "already_paid" {
+			pay := res["payment"].(map[string]any)
+			msg := fmt.Sprintf("El pago del ciclo %v de %s ya estaba registrado; no se creó otro egreso.", pay["cycle_due_date"], service)
+			ctx.DirectActionResults = append(ctx.DirectActionResults, msg)
+			return msg
+		}
+		ctx.WsManager.Broadcast("transactions_updated", res["transaction"])
+		ctx.WsManager.Broadcast("subscriptions_updated", res["subscription"])
+		txObj := res["transaction"].(models.TransactionResponse)
+		subObj := res["subscription"].(map[string]any)
+		msg := fmt.Sprintf("Pago de %s registrado: egreso de S/ %.2f el %s. Próximo cobro: %v.", service, txObj.Monto, txObj.Fecha, subObj["next_due"])
+		ctx.DirectActionResults = append(ctx.DirectActionResults, msg)
+		return msg
+	}
+	return "Herramienta desconocida: " + name
+}

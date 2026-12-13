@@ -1,0 +1,46 @@
+{
+  "get_resumen": {
+    "requests": 300,
+    "concurrency": 30,
+    "errors": 0,
+    "rps": 217.79,
+    "p50_ms": 94.3,
+    "p95_ms": 366.63,
+    "p99_ms": 576.38,
+    "mean_ms": 128.79
+  },
+  "get_transacciones_500": {
+    "requests": 150,
+    "concurrency": 20,
+    "errors": 0,
+    "rps": 154.91,
+    "p50_ms": 86.24,
+    "p95_ms": 311.08,
+    "p99_ms": 427.68,
+    "mean_ms": 117.42
+  },
+  "post_transacciones": {
+    "requests": 120,
+    "concurrency": 12,
+    "errors": 0,
+    "rps": 61.2,
+    "p50_ms": 183.61,
+    "p95_ms": 342.38,
+    "p99_ms": 358.24,
+    "mean_ms": 189.25
+  },
+  "export_xlsx": {
+    "requests": 20,
+    "concurrency": 4,
+    "errors": 0,
+    "rps": 45.19,
+    "p50_ms": 107.57,
+    "p95_ms": 114.14,
+    "p99_ms": 117.04,
+    "mean_ms": 82.15
+  },
+  "ws_broadcast_30": {
+    "ws_clients": 30,
+    "broadcast_all_ms": 15.98
+  }
+}
