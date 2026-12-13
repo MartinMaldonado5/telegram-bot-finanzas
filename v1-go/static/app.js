@@ -279,13 +279,46 @@ async function checkAuthAndBoot() {
   }
 }
 
+function renderSkeletonRows(container, count = 3) {
+  if (!container) return;
+  clearNode(container);
+  for (let i = 0; i < count; i++) {
+    const wTitle = i % 2 === 0 ? '58%' : '46%';
+    const wMeta = i % 2 === 0 ? '36%' : '29%';
+    container.appendChild(
+      el('div', { className: 'sk-row' }, [
+        el('div', { className: 'sk-row-left' }, [
+          el('div', { className: 'sk-bone sk-avatar' }),
+          el('div', { className: 'sk-text-col' }, [
+            el('div', { className: 'sk-bone sk-line', style: `width:${wTitle};` }),
+            el('div', { className: 'sk-bone sk-line', style: `width:${wMeta};` }),
+          ]),
+        ]),
+        el('div', { className: 'sk-bone sk-line', style: 'width:70px; height:16px;' }),
+      ])
+    );
+  }
+}
+
+function setSummarySkeletonLoading(isLoading) {
+  document.querySelectorAll('.summary-card').forEach((card) => {
+    card.classList.toggle('is-loading', Boolean(isLoading));
+  });
+}
+
 async function enterAuthenticatedApp() {
   $('login-screen').hidden = true;
   $('app-screen').hidden = false;
   resetDefaultDates();
-  await cargarDatos();
-  initWebSocket();
+  setSummarySkeletonLoading(true);
+  renderSkeletonRows($('recent-transactions-container'), 4);
+  renderSkeletonRows($('transactions-container'), 4);
+  renderSkeletonRows($('debts-container'), 2);
+  renderSkeletonRows($('reminders-container'), 2);
+  renderSkeletonRows($('subscriptions-container'), 3);
   $('loading-overlay').classList.add('is-hidden');
+  initWebSocket();
+  await cargarDatos();
 }
 
 function resetDefaultDates() {
@@ -398,6 +431,8 @@ async function cargarDatos() {
     if (err.message !== 'Sesión expirada.') {
       console.error('Error cargando datos:', err);
     }
+  } finally {
+    setSummarySkeletonLoading(false);
   }
 }
 
@@ -624,7 +659,7 @@ function buildTransactionRow(tx, compact = false) {
     );
   }
 
-  return el('article', { className: 'list-row' }, [
+  return el('article', { className: 'list-row row-enter' }, [
     el('div', { className: 'list-row-left' }, [
       el('div', { className: `cat-avatar ${tx.tipo}` }, el('i', { className: `fa-solid ${iconCls}` })),
       el('div', { className: 'row-text' }, [
@@ -1098,10 +1133,11 @@ async function loadSubscriptionHistory(sub) {
   state.selectedSubHistoryId = sub.id;
   $('subscription-payment-history-hint').textContent = `Mostrando renovaciones de ${sub.service_name}`;
   const box = $('subscription-payments-container');
-  clearNode(box);
+  renderSkeletonRows(box, 3);
   try {
     const resp = await apiFetch(`/suscripciones/${encodeURIComponent(sub.id)}/pagos?limit=50`);
     const rows = resp.ok ? await resp.json() : [];
+    clearNode(box);
     if (rows.length === 0) {
       box.appendChild(
         el('div', { className: 'empty-state' }, [

@@ -23,9 +23,85 @@
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
 </head>
 <body>
-    <div id="loading-overlay" class="loading-overlay" aria-live="polite">
-        <div class="app-spinner" aria-hidden="true"></div>
-        <span style="font-size:0.88rem; color:var(--text-muted);">Cargando panel financiero...</span>
+    <div id="loading-overlay" class="loading-overlay" aria-live="polite" aria-label="Cargando panel financiero">
+        <div class="sk-boot-container">
+            <div class="sk-boot-header">
+                <div style="display:flex; flex-direction:column; gap:0.4rem;">
+                    <div class="sk-bone sk-line" style="width:92px;"></div>
+                    <div class="sk-bone sk-line-lg" style="width:170px;"></div>
+                </div>
+                <div style="display:flex; gap:0.5rem;">
+                    <div class="sk-bone sk-pill" style="width:88px;"></div>
+                    <div class="sk-bone sk-pill" style="width:42px;"></div>
+                </div>
+            </div>
+
+            <div class="cards-grid">
+                <div class="summary-card">
+                    <div class="sk-bone sk-line" style="width:96px; margin-bottom:0.5rem;"></div>
+                    <div class="sk-bone sk-line-lg" style="width:140px; margin-bottom:0.45rem;"></div>
+                    <div class="sk-bone sk-line" style="width:120px;"></div>
+                </div>
+                <div class="summary-card">
+                    <div class="sk-bone sk-line" style="width:76px; margin-bottom:0.5rem;"></div>
+                    <div class="sk-bone sk-line-lg" style="width:130px; margin-bottom:0.45rem;"></div>
+                    <div class="sk-bone sk-line" style="width:110px;"></div>
+                </div>
+                <div class="summary-card">
+                    <div class="sk-bone sk-line" style="width:76px; margin-bottom:0.5rem;"></div>
+                    <div class="sk-bone sk-line-lg" style="width:130px; margin-bottom:0.45rem;"></div>
+                    <div class="sk-bone sk-line" style="width:110px;"></div>
+                </div>
+            </div>
+
+            <div class="sk-boot-charts">
+                <div class="section-card">
+                    <div class="sk-bone sk-line" style="width:150px; margin-bottom:1rem;"></div>
+                    <div class="sk-chart-box">
+                        <div class="sk-bone sk-chart-bar" style="height:45%;"></div>
+                        <div class="sk-bone sk-chart-bar" style="height:78%;"></div>
+                        <div class="sk-bone sk-chart-bar" style="height:56%;"></div>
+                        <div class="sk-bone sk-chart-bar" style="height:88%;"></div>
+                        <div class="sk-bone sk-chart-bar" style="height:38%;"></div>
+                    </div>
+                </div>
+                <div class="section-card">
+                    <div class="sk-bone sk-line" style="width:150px; margin-bottom:1rem;"></div>
+                    <div class="sk-chart-wave">
+                        <div class="sk-bone sk-line" style="width:100%; height:14px;"></div>
+                        <div class="sk-bone sk-line" style="width:82%; height:14px;"></div>
+                        <div class="sk-bone sk-line" style="width:94%; height:14px;"></div>
+                        <div class="sk-bone sk-line" style="width:70%; height:14px;"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="section-card">
+                <div class="sk-bone sk-line" style="width:160px; margin-bottom:1rem;"></div>
+                <div class="items-list">
+                    <div class="sk-row">
+                        <div class="sk-row-left">
+                            <div class="sk-bone sk-avatar"></div>
+                            <div class="sk-text-col">
+                                <div class="sk-bone sk-line" style="width:58%;"></div>
+                                <div class="sk-bone sk-line" style="width:36%;"></div>
+                            </div>
+                        </div>
+                        <div class="sk-bone sk-line" style="width:74px; height:16px;"></div>
+                    </div>
+                    <div class="sk-row">
+                        <div class="sk-row-left">
+                            <div class="sk-bone sk-avatar"></div>
+                            <div class="sk-text-col">
+                                <div class="sk-bone sk-line" style="width:48%;"></div>
+                                <div class="sk-bone sk-line" style="width:32%;"></div>
+                            </div>
+                        </div>
+                        <div class="sk-bone sk-line" style="width:68px; height:16px;"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
@@ -175,8 +251,8 @@
                         </div>
                     </div>
 
-                    <div class="cards-grid">
-                        <article class="summary-card">
+                    <div class="cards-grid" id="dashboard-summary-cards">
+                        <article class="summary-card is-loading">
                             <div class="summary-card-head">
                                 <span class="summary-label">Balance Neto</span>
                                 <span class="summary-badge violet"><i class="fa-solid fa-scale-balanced"></i></span>
@@ -185,7 +261,7 @@
                             <span class="summary-sub" id="sum-balance-sub">Saldo consolidado en soles</span>
                         </article>
 
-                        <article class="summary-card">
+                        <article class="summary-card is-loading">
                             <div class="summary-card-head">
                                 <span class="summary-label">Ingresos</span>
                                 <span class="summary-badge green"><i class="fa-solid fa-arrow-trend-up"></i></span>
@@ -194,7 +270,7 @@
                             <span class="summary-sub">Entradas registradas</span>
                         </article>
 
-                        <article class="summary-card">
+                        <article class="summary-card is-loading">
                             <div class="summary-card-head">
                                 <span class="summary-label">Egresos</span>
                                 <span class="summary-badge red"><i class="fa-solid fa-arrow-trend-down"></i></span>
@@ -211,14 +287,29 @@
                             <div class="section-card-head">
                                 <h2><i class="fa-solid fa-chart-column"></i> Gastos por categoría</h2>
                             </div>
-                            <div id="bar-chart" style="min-height: 270px;"></div>
+                            <div id="bar-chart" style="min-height: 270px;">
+                                <div class="sk-chart-box">
+                                    <div class="sk-bone sk-chart-bar" style="height:42%;"></div>
+                                    <div class="sk-bone sk-chart-bar" style="height:76%;"></div>
+                                    <div class="sk-bone sk-chart-bar" style="height:58%;"></div>
+                                    <div class="sk-bone sk-chart-bar" style="height:90%;"></div>
+                                    <div class="sk-bone sk-chart-bar" style="height:48%;"></div>
+                                </div>
+                            </div>
                         </div>
 
                         <div class="section-card">
                             <div class="section-card-head">
                                 <h2><i class="fa-solid fa-wave-square"></i> Evolución del flujo</h2>
                             </div>
-                            <div id="line-chart" style="min-height: 270px;"></div>
+                            <div id="line-chart" style="min-height: 270px;">
+                                <div class="sk-chart-wave">
+                                    <div class="sk-bone sk-line" style="width:92%; height:14px;"></div>
+                                    <div class="sk-bone sk-line" style="width:76%; height:14px;"></div>
+                                    <div class="sk-bone sk-line" style="width:88%; height:14px;"></div>
+                                    <div class="sk-bone sk-line" style="width:64%; height:14px;"></div>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -228,7 +319,26 @@
                             <button type="button" class="btn btn-secondary btn-sm" id="btn-view-all-tx">Ver todos</button>
                         </div>
                         <div class="items-list" id="recent-transactions-container" style="max-height: 360px;">
-                            <div class="skeleton-item"></div>
+                            <div class="sk-row">
+                                <div class="sk-row-left">
+                                    <div class="sk-bone sk-avatar"></div>
+                                    <div class="sk-text-col">
+                                        <div class="sk-bone sk-line" style="width:55%;"></div>
+                                        <div class="sk-bone sk-line" style="width:35%;"></div>
+                                    </div>
+                                </div>
+                                <div class="sk-bone sk-line" style="width:72px; height:16px;"></div>
+                            </div>
+                            <div class="sk-row">
+                                <div class="sk-row-left">
+                                    <div class="sk-bone sk-avatar"></div>
+                                    <div class="sk-text-col">
+                                        <div class="sk-bone sk-line" style="width:46%;"></div>
+                                        <div class="sk-bone sk-line" style="width:28%;"></div>
+                                    </div>
+                                </div>
+                                <div class="sk-bone sk-line" style="width:64px; height:16px;"></div>
+                            </div>
                         </div>
                     </div>
                 </section>
@@ -337,7 +447,26 @@
                             </div>
 
                             <div class="items-list" id="transactions-container">
-                                <div class="skeleton-item"></div>
+                                <div class="sk-row">
+                                    <div class="sk-row-left">
+                                        <div class="sk-bone sk-avatar"></div>
+                                        <div class="sk-text-col">
+                                            <div class="sk-bone sk-line" style="width:60%;"></div>
+                                            <div class="sk-bone sk-line" style="width:38%;"></div>
+                                        </div>
+                                    </div>
+                                    <div class="sk-bone sk-line" style="width:70px; height:16px;"></div>
+                                </div>
+                                <div class="sk-row">
+                                    <div class="sk-row-left">
+                                        <div class="sk-bone sk-avatar"></div>
+                                        <div class="sk-text-col">
+                                            <div class="sk-bone sk-line" style="width:48%;"></div>
+                                            <div class="sk-bone sk-line" style="width:30%;"></div>
+                                        </div>
+                                    </div>
+                                    <div class="sk-bone sk-line" style="width:64px; height:16px;"></div>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -557,7 +686,16 @@
                                 </select>
                             </div>
                             <div class="items-list" id="subscriptions-container" style="max-height: 660px;">
-                                <div class="skeleton-item"></div>
+                                <div class="sk-row">
+                                    <div class="sk-row-left">
+                                        <div class="sk-bone sk-avatar"></div>
+                                        <div class="sk-text-col">
+                                            <div class="sk-bone sk-line" style="width:52%;"></div>
+                                            <div class="sk-bone sk-line" style="width:40%;"></div>
+                                        </div>
+                                    </div>
+                                    <div class="sk-bone sk-line" style="width:68px; height:16px;"></div>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -632,9 +770,17 @@
                                     <span style="font-size:0.8rem; color:var(--text-muted);">Compatible con cámara iOS/Android, imágenes y PDF hasta 20 MB</span>
                                 </div>
                                 <div id="drop-zone-loading" hidden>
-                                    <div class="app-spinner" style="margin:0 auto 0.75rem;"></div>
-                                    <strong style="display:block; font-size:0.95rem; margin-bottom:0.25rem;">Analizando con IA Vision...</strong>
-                                    <span style="font-size:0.8rem; color:var(--text-muted);">Extrayendo monto, moneda, comercio y categoría...</span>
+                                    <div class="sk-scan-wrap">
+                                        <div class="sk-scan-header">
+                                            <span class="sk-scan-dot" aria-hidden="true"></span>
+                                            <span class="sk-scan-pill">Analizando comprobante con IA Vision...</span>
+                                        </div>
+                                        <div class="sk-scan-fields">
+                                            <div class="sk-bone sk-line" style="height:36px; border-radius:12px;"></div>
+                                            <div class="sk-bone sk-line" style="height:36px; border-radius:12px;"></div>
+                                        </div>
+                                        <div class="sk-bone sk-line" style="width:68%; height:14px;"></div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -721,8 +867,16 @@
                         <span style="font-size:0.8rem; color:var(--text-muted);">Se analizará y guardará automáticamente</span>
                     </div>
                     <div id="sheet-drop-loading" hidden>
-                        <div class="app-spinner" style="margin:0 auto 0.75rem;"></div>
-                        <strong style="display:block; font-size:0.95rem;">Procesando comprobante...</strong>
+                        <div class="sk-scan-wrap">
+                            <div class="sk-scan-header">
+                                <span class="sk-scan-dot" aria-hidden="true"></span>
+                                <span class="sk-scan-pill">Extrayendo datos del recibo...</span>
+                            </div>
+                            <div class="sk-scan-fields">
+                                <div class="sk-bone sk-line" style="height:36px; border-radius:12px;"></div>
+                                <div class="sk-bone sk-line" style="height:36px; border-radius:12px;"></div>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>

@@ -67,6 +67,7 @@ type Settings struct {
 	Host                    string
 	Port                    string
 	AIDailyLimitPerUser     int
+	WebAppURL               string
 }
 
 func Load() Settings {
@@ -112,6 +113,7 @@ func Load() Settings {
 		Host:                  envStr("HOST", "0.0.0.0"),
 		Port:                  envStr("PORT", "8001"),
 		AIDailyLimitPerUser:   aiLimit,
+		WebAppURL:             strings.TrimRight(envStr("WEB_APP_URL", "https://botfinanzaslima.tech"), "/"),
 	}
 }
 

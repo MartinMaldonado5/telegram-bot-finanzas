@@ -525,6 +525,18 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 	}
 }
 
+func unlinkedInlineKeyboard(s config.Settings) map[string]any {
+	url := strings.TrimSpace(s.WebAppURL)
+	if url == "" {
+		url = "https://botfinanzaslima.tech"
+	}
+	return map[string]any{
+		"inline_keyboard": [][]map[string]any{{
+			{"text": "🌐 Crear cuenta en la web", "url": url},
+		}},
+	}
+}
+
 func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, cache *services.CurrencyCache, ws *services.WsManager, msg map[string]any) {
 	chatObj, _ := msg["chat"].(map[string]any)
 	chatFloat, ok := chatObj["id"].(float64)
@@ -571,8 +583,8 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			if !linked {
 				EnviarMensajeTelegram(
 					s, client, chatID,
-					"👋 *¡Bienvenido a @MistikitoBot!*\n\nPara empezar a registrar tus finanzas privadas:\n1. Crea tu cuenta o inicia sesión en el panel web.\n2. Entra a *Asistente* → toca *Generar código*.\n3. Envíame `/vincular TU_CODIGO` aquí mismo.",
-					nil,
+					fmt.Sprintf("👋 *¡Bienvenido a @MistikitoBot!*\n\nPara empezar a registrar tus finanzas privadas:\n1. Crea tu cuenta o inicia sesión en:\n%s\n2. Entra a *Asistente* → toca *Generar código de vinculación*.\n3. Envíame `/vincular TU_CODIGO` aquí mismo.", s.WebAppURL),
+					unlinkedInlineKeyboard(s),
 				)
 				return
 			}
@@ -588,8 +600,8 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 	if !linked {
 		EnviarMensajeTelegram(
 			s, client, chatID,
-			"🔐 Tu Telegram aún no está vinculado a ninguna cuenta.\n\nCrea tu cuenta en el panel web, genera tu código en *Asistente* y envíame `/vincular TU_CODIGO`.",
-			nil,
+			fmt.Sprintf("🔐 Tu Telegram aún no está vinculado a ninguna cuenta.\n\nCrea tu cuenta en:\n%s\nGenera tu código en *Asistente* y envíame `/vincular TU_CODIGO`.", s.WebAppURL),
+			unlinkedInlineKeyboard(s),
 		)
 		return
 	}

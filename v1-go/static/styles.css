@@ -120,24 +120,58 @@ p {
   background: rgba(255, 255, 255, 0.24);
 }
 
-/* Loading & Splash */
+/* Loading & Premium Boot Skeleton Splash */
 .loading-overlay {
   position: fixed;
   inset: 0;
   z-index: 90;
   display: flex;
-  flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  gap: 1rem;
+  padding: calc(16px + var(--safe-top)) 16px calc(24px + var(--safe-bottom));
   background: var(--bg-canvas);
-  transition: opacity 0.28s var(--ease-spring), visibility 0.28s;
+  background-image:
+    radial-gradient(60% 42% at 12% 0%, rgba(124, 58, 237, 0.16) 0%, transparent 70%),
+    radial-gradient(48% 36% at 92% 10%, rgba(50, 173, 230, 0.1) 0%, transparent 65%);
+  overflow: hidden;
+  transition: opacity 0.32s var(--ease-spring), transform 0.32s var(--ease-spring), visibility 0.32s;
 }
 
 .loading-overlay.is-hidden {
   opacity: 0;
+  transform: scale(1.015);
   visibility: hidden;
   pointer-events: none;
+}
+
+.sk-boot-container {
+  width: 100%;
+  max-width: 1120px;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.sk-boot-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.85rem 1.05rem;
+  border-radius: 22px;
+  background: var(--glass-bg);
+  border: 1px solid var(--border-hairline);
+}
+
+.sk-boot-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+@media (max-width: 919px) {
+  .sk-boot-charts {
+    grid-template-columns: 1fr;
+  }
 }
 
 .app-spinner {
@@ -1177,7 +1211,7 @@ textarea.form-control {
   font-weight: 700;
 }
 
-/* Empty & Skeleton States */
+/* Empty & Premium 120fps Skeleton States */
 .empty-state {
   text-align: center;
   padding: 2rem 1rem;
@@ -1192,20 +1226,199 @@ textarea.form-control {
   margin-bottom: 0.55rem;
 }
 
-.skeleton-item {
-  height: 60px;
-  border-radius: var(--radius-inner);
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.04) 25%, rgba(255, 255, 255, 0.08) 50%, rgba(255, 255, 255, 0.04) 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.3s infinite linear;
+.sk-bone {
+  position: relative;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.055);
+  border-radius: 10px;
 }
 
-@keyframes shimmer {
+.sk-bone::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  will-change: transform;
+  background: linear-gradient(
+    105deg,
+    transparent 15%,
+    rgba(255, 255, 255, 0.09) 46%,
+    rgba(167, 139, 250, 0.13) 52%,
+    rgba(255, 255, 255, 0.09) 58%,
+    transparent 85%
+  );
+  animation: skWave 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes skWave {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.sk-line {
+  height: 12px;
+  border-radius: 999px;
+}
+
+.sk-line-lg {
+  height: 24px;
+  border-radius: 10px;
+}
+
+.sk-pill {
+  height: 34px;
+  border-radius: 999px;
+}
+
+.sk-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: var(--radius-inner);
+  background: rgba(255, 255, 255, 0.032);
+  border: 1px solid rgba(255, 255, 255, 0.045);
+}
+
+.sk-row-left {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.sk-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  flex-shrink: 0;
+}
+
+.sk-text-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.sk-row:nth-child(2) .sk-bone::after { animation-delay: 0.1s; }
+.sk-row:nth-child(3) .sk-bone::after { animation-delay: 0.2s; }
+.sk-row:nth-child(4) .sk-bone::after { animation-delay: 0.3s; }
+.sk-row:nth-child(5) .sk-bone::after { animation-delay: 0.4s; }
+
+/* Chart Skeletons */
+.sk-chart-box {
+  height: 250px;
+  padding: 1rem 0.75rem 0.5rem;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-around;
+  gap: 0.65rem;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.sk-chart-bar {
+  flex: 1;
+  max-width: 40px;
+  border-radius: 10px 10px 4px 4px;
+}
+
+.sk-chart-wave {
+  height: 250px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  padding: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+/* KPI Skeleton State */
+.summary-card.is-loading .amount,
+.summary-card.is-loading .summary-sub {
+  color: transparent !important;
+  user-select: none;
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.summary-card.is-loading .amount::after,
+.summary-card.is-loading .summary-sub::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(105deg, transparent 15%, rgba(255, 255, 255, 0.1) 50%, transparent 85%);
+  animation: skWave 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* AI Receipt Scanner Skeleton Preview */
+.sk-scan-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  text-align: left;
+  padding: 0.5rem 0.25rem;
+}
+
+.sk-scan-header {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-bottom: 0.25rem;
+}
+
+.sk-scan-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #c4b5fd;
+}
+
+.sk-scan-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 12px var(--accent);
+  animation: pulseDot 1.1s ease-in-out infinite;
+}
+
+@keyframes pulseDot {
+  0%, 100% { opacity: 0.45; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+
+.sk-scan-fields {
+  display: grid;
+  grid-template-columns: 1.4fr 0.9fr;
+  gap: 0.55rem;
+}
+
+.row-enter {
+  animation: rowReveal 0.34s var(--ease-spring) both;
+}
+
+@keyframes rowReveal {
   from {
-    background-position: 200% 0;
+    opacity: 0;
+    transform: translateY(6px);
   }
   to {
-    background-position: -200% 0;
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
