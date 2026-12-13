@@ -44,6 +44,7 @@ func CrearBorradorTransaccion(
 	tipo, categoria, descripcion, fecha, monedaOriginal string,
 	montoOriginal *float64,
 	mediaHash, duplicateWarning, sourceMessageID, sourceActionKey string,
+	medioPagoOpt ...string,
 ) (map[string]any, error) {
 	tipoClean := strings.ToLower(strings.TrimSpace(tipo))
 	catClean := services.NormalizarCategoria(categoria, tipoClean)
@@ -56,10 +57,16 @@ func CrearBorradorTransaccion(
 	if montoOriginal != nil {
 		mOrig = *montoOriginal
 	}
+	rawMP := ""
+	if len(medioPagoOpt) > 0 {
+		rawMP = medioPagoOpt[0]
+	}
+	medioPago := services.NormalizarMedioPago(rawMP)
 	payload := map[string]any{
 		"monto":           montoR,
 		"tipo":            tipoClean,
 		"categoria":       catClean,
+		"medio_pago":      medioPago,
 		"descripcion":     strings.TrimSpace(descripcion),
 		"fecha":           fechaStr,
 		"moneda_original": strings.ToUpper(strings.TrimSpace(monedaOriginal)),
@@ -128,13 +135,22 @@ func CrearBorradorTransaccion(
 
 func OpenAIToolDefinitions() []map[string]any {
 	return []map[string]any{
-		{"type": "function", "function": map[string]any{"name": "proponer_transaccion", "description": "Prepara una vista previa de transacción para confirmar en Telegram.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"monto": map[string]any{"type": "number"}, "tipo": map[string]any{"type": "string", "enum": []string{"ingreso", "egreso"}}, "categoria": map[string]any{"type": "string"}, "descripcion": map[string]any{"type": "string"}, "fecha": map[string]any{"type": "string"}, "moneda": map[string]any{"type": "string"}}, "required": []string{"monto", "tipo", "categoria"}}}},
+		{"type": "function", "function": map[string]any{"name": "proponer_transaccion", "description": "Prepara una vista previa de transacción para confirmar en Telegram.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"monto": map[string]any{"type": "number"}, "tipo": map[string]any{"type": "string", "enum": []string{"ingreso", "egreso"}}, "categoria": map[string]any{"type": "string"}, "medio_pago": map[string]any{"type": "string", "enum": models.MediosPagoPermitidos}, "descripcion": map[string]any{"type": "string"}, "fecha": map[string]any{"type": "string"}, "moneda": map[string]any{"type": "string"}}, "required": []string{"monto", "tipo", "categoria"}}}},
 		{"type": "function", "function": map[string]any{"name": "consultar_balance_actual", "description": "Consulta el balance general.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}},
 		{"type": "function", "function": map[string]any{"name": "listar_movimientos_recientes", "description": "Lista movimientos recientes.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"limite": map[string]any{"type": "integer"}}}}},
 		{"type": "function", "function": map[string]any{"name": "buscar_transaccion_extrema", "description": "Encuentra el ingreso o egreso mayor o menor.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"tipo": map[string]any{"type": "string"}, "orden": map[string]any{"type": "string"}}}}},
 		{"type": "function", "function": map[string]any{"name": "obtener_resumen_por_categorias", "description": "Desglose por categoría.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}},
 		{"type": "function", "function": map[string]any{"name": "ejecutar_consulta_financiera", "description": "Búsqueda filtrada de transacciones.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"fecha_inicio": map[string]any{"type": "string"}, "fecha_fin": map[string]any{"type": "string"}, "tipo": map[string]any{"type": "string"}, "categoria": map[string]any{"type": "string"}, "texto_buscar": map[string]any{"type": "string"}, "monto_minimo": map[string]any{"type": "number"}, "monto_maximo": map[string]any{"type": "number"}}}}},
-		{"type": "function", "function": map[string]any{"name": "registrar_deuda", "description": "Registra deuda ('debo' o 'me_deben').", "parameters": map[string]any{"type": "object", "properties": map[string]any{"persona": map[string]any{"type": "string"}, "monto": map[string]any{"type": "number"}, "tipo": map[string]any{"type": "string"}, "descripcion": map[string]any{"type": "string"}}, "required": []string{"persona", "monto", "tipo"}}}},
+		{"type": "function", "function": map[string]any{"name": "registrar_deuda", "description": "Registra deuda ('debo' o 'me_deben') con moneda y fecha límite opcional.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"persona": map[string]any{"type": "string"}, "monto": map[string]any{"type": "number"}, "tipo": map[string]any{"type": "string"}, "descripcion": map[string]any{"type": "string"}, "moneda": map[string]any{"type": "string"}, "fecha_limite": map[string]any{"type": "string"}}, "required": []string{"persona", "monto", "tipo"}}}},
+		{"type": "function", "function": map[string]any{"name": "registrar_abono_deuda", "description": "Registra un abono parcial o total de una deuda existente buscando por nombre de persona.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"persona": map[string]any{"type": "string"}, "monto": map[string]any{"type": "number"}, "medio_pago": map[string]any{"type": "string"}, "registrar_en_flujo": map[string]any{"type": "boolean"}}, "required": []string{"persona", "monto"}}}},
+		{"type": "function", "function": map[string]any{"name": "proponer_chanchita", "description": "Prepara una vista previa para dividir un gasto compartido (chanchita) entre el usuario y sus amigos.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"concepto": map[string]any{"type": "string"}, "monto_total": map[string]any{"type": "number"}, "amigos": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "medio_pago": map[string]any{"type": "string"}, "categoria": map[string]any{"type": "string"}, "incluye_yo": map[string]any{"type": "boolean"}}, "required": []string{"concepto", "monto_total", "amigos"}}}},
+		{"type": "function", "function": map[string]any{"name": "consultar_gasto_hormiga", "description": "Consulta gastos hormiga (<= S/ 20), uso de Yape/Plin y balance de semana/quincena/mes.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"periodo": map[string]any{"type": "string", "enum": []string{"week", "quincena", "this_month", "last_month"}}}}}},
+		{"type": "function", "function": map[string]any{"name": "definir_presupuesto", "description": "Define o actualiza un tope de gasto por categoría (mensual, quincenal o semanal).", "parameters": map[string]any{"type": "object", "properties": map[string]any{"categoria": map[string]any{"type": "string"}, "monto_limite": map[string]any{"type": "number"}, "periodo": map[string]any{"type": "string", "enum": []string{"mensual", "quincenal", "semanal"}}}, "required": []string{"categoria", "monto_limite"}}}},
+		{"type": "function", "function": map[string]any{"name": "consultar_presupuestos", "description": "Lista topes de presupuesto activos y cuánto se lleva gastado.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}},
+		{"type": "function", "function": map[string]any{"name": "consultar_metas_juntas", "description": "Lista metas de ahorro y juntas (panderos) activas.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}},
+		{"type": "function", "function": map[string]any{"name": "aportar_meta_junta", "description": "Registra un aporte a una meta de ahorro o cuota de junta buscando por nombre.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"nombre": map[string]any{"type": "string"}, "monto": map[string]any{"type": "number"}, "medio_pago": map[string]any{"type": "string"}, "registrar_en_flujo": map[string]any{"type": "boolean"}}, "required": []string{"nombre", "monto"}}}},
+		{"type": "function", "function": map[string]any{"name": "consultar_tarjetas", "description": "Lista tarjetas de crédito, fechas límite de pago y cuotas comprometidas.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}},
+		{"type": "function", "function": map[string]any{"name": "planificar_grati", "description": "Sugiere un reparto financiero saludable para gratificación o CTS.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"monto": map[string]any{"type": "number"}}, "required": []string{"monto"}}}},
 		{"type": "function", "function": map[string]any{"name": "listar_deudas", "description": "Lista deudas activas.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}},
 		{"type": "function", "function": map[string]any{"name": "registrar_recordatorio", "description": "Programa un recordatorio YYYY-MM-DD.", "parameters": map[string]any{"type": "object", "properties": map[string]any{"titulo": map[string]any{"type": "string"}, "fecha": map[string]any{"type": "string"}, "descripcion": map[string]any{"type": "string"}}, "required": []string{"titulo", "fecha"}}}},
 		{"type": "function", "function": map[string]any{"name": "listar_recordatorios", "description": "Lista recordatorios pendientes.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}},
@@ -230,6 +246,7 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 			return "Error: La fecha debe tener formato YYYY-MM-DD."
 		}
 		categoria := argStr(args, "categoria", "Otros")
+		medioPago := services.NormalizarMedioPago(argStr(args, "medio_pago", ""))
 		monedaClean := strings.ToUpper(strings.TrimSpace(argStr(args, "moneda", "PEN")))
 		if monedaClean == "" {
 			monedaClean = "PEN"
@@ -248,7 +265,7 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 		actKey := TransactionActionKey(tipoClean, montoPen, categoria, descClean, fechaStr)
 		draft, err := CrearBorradorTransaccion(
 			ctx.DB, ctx.UserID, ctx.ChatID, montoPen, tipoClean, categoria, descClean, fechaStr,
-			monedaClean, &monto, "", dupMsg, ctx.SourceMessageID, actKey,
+			monedaClean, &monto, "", dupMsg, ctx.SourceMessageID, actKey, medioPago,
 		)
 		if err != nil {
 			return fmt.Sprintf("Error creando vista previa: %v", err)
@@ -264,7 +281,7 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 		b, _ := json.Marshal(map[string]any{
 			"estado": "vista_previa_creada", "draft_id": draft["id"],
 			"monto": p["monto"], "tipo": p["tipo"], "categoria": p["categoria"],
-			"descripcion": p["descripcion"], "fecha": p["fecha"], "duplicate_warning": dupMsg,
+			"medio_pago": p["medio_pago"], "descripcion": p["descripcion"], "fecha": p["fecha"], "duplicate_warning": dupMsg,
 		})
 		return string(b)
 
@@ -379,19 +396,18 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 
 	case "registrar_deuda":
 		monto, _ := argFloat(args, "monto")
-		if monto <= 0 {
-			return "Error: El monto debe ser positivo."
-		}
 		tipo := strings.ToLower(strings.TrimSpace(argStr(args, "tipo", "")))
-		if tipo != "debo" && tipo != "me_deben" {
-			return "Error: tipo debe ser 'debo' o 'me_deben'."
-		}
 		persona := strings.TrimSpace(argStr(args, "persona", ""))
 		desc := strings.TrimSpace(argStr(args, "descripcion", ""))
-		id := services.NewShortID(16)
-		now := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
-		_, _ = ctx.DB.Exec("INSERT INTO debts (id, user_id, persona, monto, tipo, descripcion, fecha_registro, activo) VALUES (?, ?, ?, ?, ?, ?, ?, 1)", id, ctx.UserID, persona, monto, tipo, desc, now)
-		ctx.WsManager.BroadcastToUser(ctx.UserID, "debts_updated", map[string]any{"id": id})
+		mon := argStr(args, "moneda", "PEN")
+		flim := argStr(args, "fecha_limite", "")
+		doc, err := services.CrearDeudaDetallada(ctx.DB, ctx.UserID, models.DeudaInput{
+			Persona: persona, Monto: monto, Tipo: tipo, Descripcion: desc, Moneda: mon, FechaLimite: flim,
+		})
+		if err != nil {
+			return "Error: " + err.Error()
+		}
+		ctx.WsManager.BroadcastToUser(ctx.UserID, "debts_updated", doc)
 		lbl := persona + " te debe"
 		if tipo == "debo" {
 			lbl = "Le debes a " + persona
@@ -399,7 +415,220 @@ func ExecuteTool(name string, args map[string]any, ctx *ToolContext) string {
 		if desc == "" {
 			desc = "Sin detalle"
 		}
-		return fmt.Sprintf("Deuda registrada: %s S/ %.2f (%s).", lbl, monto, desc)
+		return fmt.Sprintf("Deuda registrada: %s %v %.2f (%s).", lbl, doc["moneda"], monto, desc)
+
+	case "registrar_abono_deuda":
+		persona := strings.ToLower(strings.TrimSpace(argStr(args, "persona", "")))
+		monto, _ := argFloat(args, "monto")
+		if persona == "" || monto <= 0 {
+			return "Error: Indica la persona y el monto del abono."
+		}
+		mp := services.NormalizarMedioPago(argStr(args, "medio_pago", "Yape"))
+		regFlujo := true
+		if rf, ok := args["registrar_en_flujo"].(bool); ok {
+			regFlujo = rf
+		}
+		deudas, _ := services.ListarDeudasDetalladas(ctx.DB, ctx.UserID)
+		var match map[string]any
+		for _, d := range deudas {
+			if strings.Contains(strings.ToLower(fmt.Sprint(d["persona"])), persona) {
+				match = d
+				break
+			}
+		}
+		if match == nil {
+			return fmt.Sprintf("No encontré ninguna deuda activa con '%s'.", persona)
+		}
+		res, err := services.RegistrarAbonoDeuda(ctx.DB, ctx.UserID, fmt.Sprint(match["id"]), models.DeudaAbonoInput{
+			Monto: monto, MedioPago: mp, RegistrarEnFlujo: regFlujo,
+		})
+		if err != nil {
+			return "Error: " + err.Error()
+		}
+		ctx.WsManager.BroadcastToUser(ctx.UserID, "debts_updated", res)
+		if txObj, ok := res["transaction"]; ok {
+			ctx.WsManager.BroadcastToUser(ctx.UserID, "transactions_updated", txObj)
+		}
+		estado := fmt.Sprintf("Queda pendiente S/ %.2f.", res["nuevo_saldo"])
+		if sald, _ := res["saldada"].(bool); sald {
+			estado = "¡Deuda saldada por completo!"
+		}
+		msg := fmt.Sprintf("Abono registrado con %v: S/ %.2f vía %v. %s", res["persona"], res["abono"], res["medio_pago"], estado)
+		ctx.DirectActionResults = append(ctx.DirectActionResults, msg)
+		return msg
+
+	case "proponer_chanchita":
+		concepto := strings.TrimSpace(argStr(args, "concepto", ""))
+		montoTotal, _ := argFloat(args, "monto_total")
+		rawAmigos, _ := args["amigos"].([]any)
+		var amigos []string
+		for _, a := range rawAmigos {
+			if s := strings.TrimSpace(fmt.Sprint(a)); s != "" {
+				amigos = append(amigos, s)
+			}
+		}
+		if concepto == "" || montoTotal <= 0 || len(amigos) == 0 {
+			return "Error: Necesito el concepto, monto total y los nombres de tus amigos para armar la chanchita."
+		}
+		incluyeYo := true
+		if v, ok := args["incluye_yo"].(bool); ok {
+			incluyeYo = v
+		}
+		mp := services.NormalizarMedioPago(argStr(args, "medio_pago", "Yape"))
+		cat := services.NormalizarCategoria(argStr(args, "categoria", "Salidas"), "egreso")
+		divisor := float64(len(amigos))
+		if incluyeYo {
+			divisor += 1
+		}
+		cuota := math.Round((montoTotal/divisor)*100) / 100
+		miParte := 0.0
+		if incluyeYo {
+			miParte = math.Round((montoTotal-cuota*float64(len(amigos)))*100) / 100
+			if miParte <= 0 {
+				miParte = cuota
+			}
+		}
+		payload := map[string]any{
+			"concepto":    concepto,
+			"monto_total": math.Round(montoTotal*100) / 100,
+			"amigos":      amigos,
+			"cuota":       cuota,
+			"mi_parte":    miParte,
+			"incluye_yo":  incluyeYo,
+			"medio_pago":  mp,
+			"categoria":   cat,
+		}
+		pBytes, _ := json.Marshal(payload)
+		draftID := services.NewShortID(12)
+		now := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
+		_, err := ctx.DB.Exec(
+			"INSERT INTO pending_actions (id, user_id, chat_id, action_type, payload_json, status, created_at) VALUES (?, ?, ?, 'chanchita', ?, 'pending', ?)",
+			draftID, ctx.UserID, ctx.ChatID, string(pBytes), now,
+		)
+		if err != nil {
+			return "Error preparando la chanchita."
+		}
+		ctx.ConfirmationRequested = true
+		ctx.Drafts = append(ctx.Drafts, map[string]any{
+			"id": draftID, "chat_id": ctx.ChatID, "kind": "chanchita", "payload": payload, "status": "pending",
+		})
+		return string(pBytes)
+
+	case "consultar_gasto_hormiga":
+		per := argStr(args, "periodo", "this_month")
+		ins, err := services.ObtenerInsightsPeru(ctx.DB, ctx.UserID, per)
+		if err != nil {
+			return "No pude calcular los insights."
+		}
+		gh := ins["gasto_hormiga"].(map[string]any)
+		return fmt.Sprintf(
+			"Periodo: %v (%v a %v)\nIngresos: S/ %.2f | Egresos: S/ %.2f | Balance: S/ %.2f\nGasto Hormiga (<= S/ 20): %v consumos por S/ %.2f (%.1f%% por Yape/Plin).",
+			ins["label"], ins["start_date"], ins["end_date"], ins["total_ingresos"], ins["total_egresos"], ins["balance_neto"],
+			gh["count"], gh["total"], gh["digital_pct"],
+		)
+
+	case "definir_presupuesto":
+		cat := argStr(args, "categoria", "Otros")
+		lim, _ := argFloat(args, "monto_limite")
+		per := argStr(args, "periodo", "mensual")
+		res, err := services.GuardarPresupuesto(ctx.DB, ctx.UserID, models.PresupuestoInput{
+			Categoria: cat, MontoLimite: lim, Periodo: per,
+		})
+		if err != nil {
+			return "Error: " + err.Error()
+		}
+		ctx.WsManager.BroadcastToUser(ctx.UserID, "budgets_updated", res)
+		msg := fmt.Sprintf("Tope guardado: %v máximo S/ %.2f (%v).", res["categoria"], res["monto_limite"], res["periodo"])
+		ctx.DirectActionResults = append(ctx.DirectActionResults, msg)
+		return msg
+
+	case "consultar_presupuestos":
+		list, err := services.ListarPresupuestosConUso(ctx.DB, ctx.UserID)
+		if err != nil || len(list) == 0 {
+			return "Aún no tienes topes de presupuesto configurados."
+		}
+		var lines []string
+		for _, b := range list {
+			lines = append(lines, fmt.Sprintf("- %v (%v): S/ %.2f / S/ %.2f (%.0f%%)", b["categoria"], b["periodo"], b["gastado"], b["monto_limite"], b["porcentaje"]))
+		}
+		return strings.Join(lines, "\n")
+
+	case "consultar_metas_juntas":
+		list, err := services.ListarMetasYJuntas(ctx.DB, ctx.UserID)
+		if err != nil || len(list) == 0 {
+			return "No tienes metas de ahorro ni juntas registradas."
+		}
+		var lines []string
+		for _, g := range list {
+			tag := "Meta"
+			if g["kind"] == "junta" {
+				tag = fmt.Sprintf("Junta (Turno #%v)", g["turno_junta"])
+			}
+			lines = append(lines, fmt.Sprintf("- [%s] %v: %v %.2f / %.2f (%.0f%%)", tag, g["nombre"], g["moneda"], g["monto_actual"], g["monto_objetivo"], g["porcentaje"]))
+		}
+		return strings.Join(lines, "\n")
+
+	case "aportar_meta_junta":
+		nombre := strings.ToLower(strings.TrimSpace(argStr(args, "nombre", "")))
+		monto, _ := argFloat(args, "monto")
+		if nombre == "" || monto <= 0 {
+			return "Error: Indica el nombre de la meta o junta y el monto a aportar."
+		}
+		mp := services.NormalizarMedioPago(argStr(args, "medio_pago", "Yape"))
+		regFlujo := true
+		if rf, ok := args["registrar_en_flujo"].(bool); ok {
+			regFlujo = rf
+		}
+		list, _ := services.ListarMetasYJuntas(ctx.DB, ctx.UserID)
+		var match map[string]any
+		for _, g := range list {
+			if strings.Contains(strings.ToLower(fmt.Sprint(g["nombre"])), nombre) {
+				match = g
+				break
+			}
+		}
+		if match == nil {
+			return fmt.Sprintf("No encontré ninguna meta o junta llamada '%s'.", nombre)
+		}
+		res, err := services.AportarMetaOJunta(ctx.DB, ctx.UserID, fmt.Sprint(match["id"]), models.MetaAporteInput{
+			Monto: monto, MedioPago: mp, RegistrarEnFlujo: regFlujo, AvanzarFecha: match["kind"] == "junta",
+		})
+		if err != nil {
+			return "Error: " + err.Error()
+		}
+		ctx.WsManager.BroadcastToUser(ctx.UserID, "goals_updated", res)
+		if txObj, ok := res["transaction"]; ok {
+			ctx.WsManager.BroadcastToUser(ctx.UserID, "transactions_updated", txObj)
+		}
+		msg := fmt.Sprintf("Aporte de S/ %.2f registrado en '%v' (avance: %.0f%%).", monto, res["nombre"], res["porcentaje"])
+		ctx.DirectActionResults = append(ctx.DirectActionResults, msg)
+		return msg
+
+	case "consultar_tarjetas":
+		res, err := services.ListarTarjetasConCuotas(ctx.DB, ctx.UserID)
+		if err != nil {
+			return "Error consultando tarjetas."
+		}
+		cards, _ := res["tarjetas"].([]map[string]any)
+		if len(cards) == 0 {
+			return "No tienes tarjetas de crédito registradas."
+		}
+		lines := []string{fmt.Sprintf("Cuota mensual comprometida: S/ %.2f · USD %.2f", res["cuota_mensual_pen"], res["cuota_mensual_usd"])}
+		for _, c := range cards {
+			lines = append(lines, fmt.Sprintf("- %v (%v): pago día %v (próx. %v) | mensual S/ %.2f / $ %.2f", c["nombre"], c["banco"], c["dia_pago"], c["proximo_pago"], c["cuota_mensual_pen"], c["cuota_mensual_usd"]))
+		}
+		return strings.Join(lines, "\n")
+
+	case "planificar_grati":
+		monto, _ := argFloat(args, "monto")
+		if monto <= 0 {
+			return "Error: Indica el monto de tu gratificación o CTS."
+		}
+		r := services.CalcularRepartoGrati(monto)
+		return fmt.Sprintf(
+			"Plan sugerido para S/ %.2f (Grati / CTS):\n- 40%% Deudas/Tarjetas: S/ %.2f\n- 30%% Fondo de emergencia: S/ %.2f\n- 20%% Metas/Junta/Inversión: S/ %.2f\n- 10%% Gustos/Celebrar: S/ %.2f",
+			r["monto"], r["deudas_tarjetas"], r["fondo_emergencia"], r["metas_inversion"], r["gustos_celebrar"],
+		)
 
 	case "listar_deudas":
 		rows, err := ctx.DB.Query("SELECT persona, monto, tipo, descripcion FROM debts WHERE user_id = ? AND activo = 1 ORDER BY fecha_registro DESC", ctx.UserID)

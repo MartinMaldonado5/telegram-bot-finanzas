@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -260,13 +261,17 @@ func formatearPreviewBorrador(payload map[string]any, warn string) string {
 	if desc == "" {
 		desc = "Sin descripción"
 	}
+	mp, _ := payload["medio_pago"].(string)
+	if mp == "" {
+		mp = "Efectivo"
+	}
 	warnBlock := ""
 	if warn != "" {
 		warnBlock = fmt.Sprintf("\n\n⚠️ _%s_", warn)
 	}
 	return fmt.Sprintf(
-		"🧾 *Vista previa del movimiento*\n• Tipo: %s\n• Monto: *S/ %.2f*\n• Categoría: *%v*\n• Descripción: %s\n• Fecha: `%v`%s\n\n¿Confirmas guardarlo en tu registro?",
-		tipoTxt, payload["monto"], payload["categoria"], desc, payload["fecha"], warnBlock,
+		"🧾 *Vista previa del movimiento*\n• Tipo: %s\n• Monto: *S/ %.2f*\n• Categoría: *%v*\n• Medio: *%s*\n• Descripción: %s\n• Fecha: `%v`%s\n\n¿Confirmas guardarlo en tu registro?",
+		tipoTxt, payload["monto"], payload["categoria"], mp, desc, payload["fecha"], warnBlock,
 	)
 }
 
@@ -278,8 +283,130 @@ func construirTecladoPreview(draftID, tipoActual string) map[string]any {
 	return map[string]any{
 		"inline_keyboard": [][]map[string]any{
 			{{"text": "✅ Confirmar", "callback_data": "cb:confirm:" + draftID}, {"text": "❌ Cancelar", "callback_data": "cb:cancel:" + draftID}},
-			{{"text": "🔄 Cambiar a " + otro, "callback_data": "cb:toggle:" + draftID}, {"text": "🏷️ Categoría", "callback_data": "cb:cats:" + draftID}},
+			{{"text": "🔄 " + otro, "callback_data": "cb:toggle:" + draftID}, {"text": "🏷️ Categoría", "callback_data": "cb:cats:" + draftID}, {"text": "💳 Medio", "callback_data": "cb:mps:" + draftID}},
 		},
+	}
+}
+
+func construirTecladoMediosPago(draftID string) map[string]any {
+	var rows [][]map[string]any
+	for i := 0; i < len(models.MediosPagoPermitidos); i += 3 {
+		end := i + 3
+		if end > len(models.MediosPagoPermitidos) {
+			end = len(models.MediosPagoPermitidos)
+		}
+		var row []map[string]any
+		for _, m := range models.MediosPagoPermitidos[i:end] {
+			row = append(row, map[string]any{"text": m, "callback_data": "cb:setmp:" + draftID + ":" + m})
+		}
+		rows = append(rows, row)
+	}
+	rows = append(rows, []map[string]any{{"text": "⬅️ Volver", "callback_data": "cb:back:" + draftID}})
+	return map[string]any{"inline_keyboard": rows}
+}
+
+func construirMenuRapidoPeru() map[string]any {
+	return map[string]any{
+		"inline_keyboard": [][]map[string]any{
+			{{"text": "📅 Quincena", "callback_data": "menu:quincena"}, {"text": "🐜 Gasto Hormiga", "callback_data": "menu:hormiga"}},
+			{{"text": "🤝 Deudas y Amigos", "callback_data": "menu:deudas"}, {"text": "📊 Topes", "callback_data": "menu:presupuestos"}},
+			{{"text": "🎯 Metas y Juntas", "callback_data": "menu:metas"}, {"text": "💳 Tarjetas/Cuotas", "callback_data": "menu:tarjetas"}},
+		},
+	}
+}
+
+func formatearResumenMenuPeru(db *sql.DB, user services.UserRecord, topic string) string {
+	switch topic {
+	case "quincena":
+		ins, err := services.ObtenerInsightsPeru(db, user.ID, "quincena")
+		if err != nil {
+			return "⚠️ No pude calcular tu balance de quincena."
+		}
+		mpMap, _ := ins["medios_pago"].(map[string]float64)
+		var mpParts []string
+		for k, v := range mpMap {
+			mpParts = append(mpParts, fmt.Sprintf("%s S/ %.2f", k, v))
+		}
+		mpLine := "Sin egresos aún"
+		if len(mpParts) > 0 {
+			mpLine = strings.Join(mpParts, " · ")
+		}
+		return fmt.Sprintf("📅 *%v* (`%v` al `%v`)\n• Ingresos: *S/ %.2f*\n• Egresos: *S/ %.2f*\n• Balance: *S/ %.2f*\n• Medios: %s",
+			ins["label"], ins["start_date"], ins["end_date"], ins["total_ingresos"], ins["total_egresos"], ins["balance_neto"], mpLine)
+	case "hormiga":
+		insW, _ := services.ObtenerInsightsPeru(db, user.ID, "week")
+		insM, _ := services.ObtenerInsightsPeru(db, user.ID, "this_month")
+		ghW := insW["gasto_hormiga"].(map[string]any)
+		ghM := insM["gasto_hormiga"].(map[string]any)
+		return fmt.Sprintf(
+			"🐜 *Radar Gasto Hormiga (consumos ≤ S/ 20)*\n\n*Esta semana:*\n• %v microgastos = *S/ %.2f* (%.0f%% por Yape/Plin)\n\n*Este mes:*\n• %v microgastos = *S/ %.2f* (%.0f%% por Yape/Plin)\n• Representa el *%.1f%%* de tus egresos del mes.",
+			ghW["count"], ghW["total"], ghW["digital_pct"],
+			ghM["count"], ghM["total"], ghM["digital_pct"], ghM["pct_de_egresos"],
+		)
+	case "deudas":
+		bal, _ := services.ObtenerBalancePorAmigo(db, user.ID)
+		if len(bal) == 0 {
+			return "🤝 No tienes deudas activas pendientes. Para dividir una salida dime: _'Pagué 160 de pollería con Carlos, Ana y Luis'_."
+		}
+		lines := []string{"🤝 *Balance neto con amigos y deudas:*"}
+		for _, b := range bal {
+			neto := b["neto"].(float64)
+			if neto > 0 {
+				lines = append(lines, fmt.Sprintf("• *%v* te debe *%v %.2f*", b["persona"], b["moneda"], neto))
+			} else if neto < 0 {
+				lines = append(lines, fmt.Sprintf("• Le debes a *%v* *%v %.2f*", b["persona"], b["moneda"], -neto))
+			} else {
+				lines = append(lines, fmt.Sprintf("• *%v* están a mano (S/ 0.00)", b["persona"]))
+			}
+		}
+		return strings.Join(lines, "\n")
+	case "presupuestos":
+		list, _ := services.ListarPresupuestosConUso(db, user.ID)
+		if len(list) == 0 {
+			return "📊 Aún no defines topes de gasto. Dime por ejemplo: _'Ponme tope de 400 soles en salidas al mes'_."
+		}
+		lines := []string{"📊 *Tus topes de presupuesto:*"}
+		for _, b := range list {
+			icon := "🟢"
+			if b["estado"] == "exceeded" {
+				icon = "🔴"
+			} else if b["estado"] == "warning" {
+				icon = "🟡"
+			}
+			lines = append(lines, fmt.Sprintf("%s *%v* (%v): S/ %.2f / S/ %.2f (%.0f%%)", icon, b["categoria"], b["periodo"], b["gastado"], b["monto_limite"], b["porcentaje"]))
+		}
+		return strings.Join(lines, "\n")
+	case "metas":
+		list, _ := services.ListarMetasYJuntas(db, user.ID)
+		if len(list) == 0 {
+			return "🎯 No tienes metas ni juntas activas. Puedes crear tus alcancías o panderos en la pestaña *Fijos y Metas* de la web."
+		}
+		lines := []string{"🎯 *Metas de ahorro y Juntas:*"}
+		for _, g := range list {
+			icon := "🐷"
+			extra := ""
+			if g["kind"] == "junta" {
+				icon = "🤝"
+				if t, ok := g["turno_junta"].(int); ok && t > 0 {
+					extra = fmt.Sprintf(" · Turno #%d", t)
+				}
+			}
+			lines = append(lines, fmt.Sprintf("%s *%v*%s: %v %.2f / %.2f (%.0f%%)", icon, g["nombre"], extra, g["moneda"], g["monto_actual"], g["monto_objetivo"], g["porcentaje"]))
+		}
+		return strings.Join(lines, "\n")
+	case "tarjetas":
+		res, _ := services.ListarTarjetasConCuotas(db, user.ID)
+		cards, _ := res["tarjetas"].([]map[string]any)
+		if len(cards) == 0 {
+			return "💳 No tienes tarjetas registradas. Agrégalas en *Fijos y Metas → Tarjetas* (sin números ni CVV) para recibir alertas de pago."
+		}
+		lines := []string{fmt.Sprintf("💳 *Tarjetas y Cuotas*\n• Cuotas/mes: *S/ %.2f* · *$ %.2f*", res["cuota_mensual_pen"], res["cuota_mensual_usd"])}
+		for _, c := range cards {
+			lines = append(lines, fmt.Sprintf("• *%v* (%v): pago `%v` (en %v d) · mensual S/ %.2f", c["nombre"], c["banco"], c["proximo_pago"], c["dias_para_pago"], c["cuota_mensual_pen"]))
+		}
+		return strings.Join(lines, "\n")
+	default:
+		return "Selecciona una opción del menú."
 	}
 }
 
@@ -306,7 +433,7 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 	msg, _ := cb["message"].(map[string]any)
 	chatObj, _ := msg["chat"].(map[string]any)
 	chatFloat, okChat := chatObj["id"].(float64)
-	if !okChat || (!strings.HasPrefix(data, "cb:") && !strings.HasPrefix(data, "sub:")) {
+	if !okChat || (!strings.HasPrefix(data, "cb:") && !strings.HasPrefix(data, "sub:") && !strings.HasPrefix(data, "menu:")) {
 		responderCallback(s, client, cbID, "")
 		return
 	}
@@ -318,6 +445,14 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 	user, authOK := services.GetUserByTelegramChatID(db, chatID)
 	if !authOK {
 		responderCallback(s, client, cbID, "Vincula tu cuenta web primero con /vincular CODIGO")
+		return
+	}
+
+	if strings.HasPrefix(data, "menu:") {
+		topic := strings.TrimPrefix(data, "menu:")
+		responderCallback(s, client, cbID, "")
+		txt := formatearResumenMenuPeru(db, user, topic)
+		EnviarMensajeTelegram(s, client, chatID, txt, construirMenuRapidoPeru())
 		return
 	}
 
@@ -403,6 +538,58 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 	}
 	action, draftID := parts[1], parts[2]
 	switch action {
+	case "chanchita":
+		// cb:chanchita:confirm:<id> o cb:chanchita:cancel:<id>
+		subParts := strings.Split(data, ":")
+		if len(subParts) != 4 {
+			responderCallback(s, client, cbID, "")
+			return
+		}
+		decision, cDraftID := subParts[2], subParts[3]
+		var pStr, status string
+		err := db.QueryRow("SELECT payload_json, status FROM pending_actions WHERE id = ? AND user_id = ? AND chat_id = ? AND action_type = 'chanchita'", cDraftID, user.ID, chatID).Scan(&pStr, &status)
+		if err != nil || status != "pending" {
+			responderCallback(s, client, cbID, "Esta chanchita ya fue procesada.")
+			return
+		}
+		if decision == "cancel" {
+			_, _ = db.Exec("UPDATE pending_actions SET status = 'cancelled' WHERE id = ? AND user_id = ?", cDraftID, user.ID)
+			responderCallback(s, client, cbID, "Chanchita cancelada.")
+			if messageID > 0 {
+				editarMensajeTelegram(s, client, chatID, messageID, "❌ *Chanchita cancelada.*", map[string]any{"inline_keyboard": []any{}})
+			}
+			return
+		}
+		var p map[string]any
+		_ = json.Unmarshal([]byte(pStr), &p)
+		concepto, _ := p["concepto"].(string)
+		montoTotal, _ := p["monto_total"].(float64)
+		mp, _ := p["medio_pago"].(string)
+		cat, _ := p["categoria"].(string)
+		incluyeYo, _ := p["incluye_yo"].(bool)
+		rawAmigos, _ := p["amigos"].([]any)
+		var partsIn []models.ChanchitaParticipant
+		for _, a := range rawAmigos {
+			partsIn = append(partsIn, models.ChanchitaParticipant{Persona: fmt.Sprint(a)})
+		}
+		regGasto := true
+		res, err := services.CrearChanchita(db, user.ID, models.ChanchitaInput{
+			Concepto: concepto, MontoTotal: montoTotal, Categoria: cat, MedioPago: mp,
+			IncluyeYo: &incluyeYo, RegistrarMiGasto: &regGasto, Participantes: partsIn,
+		})
+		if err != nil {
+			responderCallback(s, client, cbID, "Error: "+err.Error())
+			return
+		}
+		_, _ = db.Exec("UPDATE pending_actions SET status = 'confirmed' WHERE id = ? AND user_id = ?", cDraftID, user.ID)
+		ws.BroadcastToUser(user.ID, "debts_updated", res)
+		if txObj, ok := res["transaction"]; ok {
+			ws.BroadcastToUser(user.ID, "transactions_updated", txObj)
+		}
+		responderCallback(s, client, cbID, "Chanchita registrada.")
+		if messageID > 0 {
+			editarMensajeTelegram(s, client, chatID, messageID, fmt.Sprintf("✅ *Chanchita guardada: %s*\n• Total: *S/ %.2f* (%s)\n• Tu parte registrada: *S/ %.2f*\n• Deudas creadas para *%d* amigo/s en tu panel.", concepto, montoTotal, mp, res["mi_parte"], len(partsIn)), map[string]any{"inline_keyboard": []any{}})
+		}
 	case "confirm":
 		txSQL, err := db.Begin()
 		if err != nil {
@@ -426,6 +613,7 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 		monto, _ := payload["monto"].(float64)
 		tipo, _ := payload["tipo"].(string)
 		cat, _ := payload["categoria"].(string)
+		mp, _ := payload["medio_pago"].(string)
 		desc, _ := payload["descripcion"].(string)
 		fecha, _ := payload["fecha"].(string)
 		monOrig, _ := payload["moneda_original"].(string)
@@ -437,7 +625,7 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 		if mh.Valid {
 			mhPtr = &mh.String
 		}
-		txCreated, err := services.InsertarTransaccionExec(txSQL, user.ID, monto, tipo, cat, desc, fecha, monOrig, mOrigPtr, mhPtr)
+		txCreated, err := services.InsertarTransaccionExec(txSQL, user.ID, monto, tipo, cat, desc, fecha, monOrig, mOrigPtr, mhPtr, mp)
 		if err != nil {
 			_ = txSQL.Rollback()
 			responderCallback(s, client, cbID, "No pude guardar el movimiento.")
@@ -452,6 +640,10 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 		_ = txSQL.Commit()
 		ws.BroadcastToUser(user.ID, "transactions_updated", txCreated)
 		resumen, _ := services.ObtenerResumenGeneral(db, user.ID)
+		budgetAlert := ""
+		if txCreated.Tipo == "egreso" {
+			budgetAlert = services.EvaluarAlertaPresupuesto(db, user.ID, txCreated.Categoria)
+		}
 		emoji := "💸"
 		if txCreated.Tipo == "ingreso" {
 			emoji = "💰"
@@ -460,19 +652,22 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 		if dTxt == "" {
 			dTxt = "Sin descripción"
 		}
-		txt := fmt.Sprintf("✅ *Movimiento guardado*\n• %s *%s*: *S/ %.2f* (%s)\n• %s | `%s`\n\n💼 Balance neto actual: *S/ %.2f*", emoji, txCreated.Tipo, txCreated.Monto, txCreated.Categoria, dTxt, txCreated.Fecha, resumen["balance_neto"])
+		txt := fmt.Sprintf("✅ *Movimiento guardado*\n• %s *%s*: *S/ %.2f* (%s · %s)\n• %s | `%s`\n\n💼 Balance neto actual: *S/ %.2f*", emoji, txCreated.Tipo, txCreated.Monto, txCreated.Categoria, txCreated.MedioPago, dTxt, txCreated.Fecha, resumen["balance_neto"])
+		if budgetAlert != "" {
+			txt += "\n\n" + budgetAlert
+		}
 		responderCallback(s, client, cbID, "Guardado")
 		if messageID > 0 {
 			editarMensajeTelegram(s, client, chatID, messageID, txt, map[string]any{"inline_keyboard": []any{}})
 		}
-		GuardarMensajeHistorial(db, user.ID, chatID, "assistant", fmt.Sprintf("Confirmado %s S/ %.2f (%s)", txCreated.Tipo, txCreated.Monto, txCreated.Categoria))
+		GuardarMensajeHistorial(db, user.ID, chatID, "assistant", fmt.Sprintf("Confirmado %s S/ %.2f (%s · %s)", txCreated.Tipo, txCreated.Monto, txCreated.Categoria, txCreated.MedioPago))
 	case "cancel":
 		_, _ = db.Exec("UPDATE pending_actions SET status = 'cancelled' WHERE id = ? AND user_id = ? AND chat_id = ? AND status = 'pending'", draftID, user.ID, chatID)
 		responderCallback(s, client, cbID, "Cancelado")
 		if messageID > 0 {
 			editarMensajeTelegram(s, client, chatID, messageID, "❌ *Registro cancelado.*", map[string]any{"inline_keyboard": []any{}})
 		}
-	case "toggle", "setcat":
+	case "toggle", "setcat", "setmp":
 		var pStr, warn, status string
 		if err := db.QueryRow("SELECT payload_json, duplicate_warning, status FROM pending_actions WHERE id = ? AND user_id = ? AND chat_id = ? AND action_type = 'transaction'", draftID, user.ID, chatID).Scan(&pStr, &warn, &status); err != nil || status != "pending" {
 			return
@@ -485,13 +680,15 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 			} else {
 				payload["tipo"] = "egreso"
 			}
-		} else if len(parts) == 4 {
+		} else if action == "setcat" && len(parts) == 4 {
 			for _, c := range models.CategoriasPermitidas {
 				if c == parts[3] {
 					payload["categoria"] = c
 					break
 				}
 			}
+		} else if action == "setmp" && len(parts) == 4 {
+			payload["medio_pago"] = services.NormalizarMedioPago(parts[3])
 		}
 		b, _ := json.Marshal(payload)
 		_, _ = db.Exec("UPDATE pending_actions SET payload_json = ? WHERE id = ? AND user_id = ? AND status = 'pending'", string(b), draftID, user.ID)
@@ -499,12 +696,14 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 		cbTxt := "Cambiado a " + tipoNow
 		if action == "setcat" {
 			cbTxt = fmt.Sprintf("Categoría: %v", payload["categoria"])
+		} else if action == "setmp" {
+			cbTxt = fmt.Sprintf("Medio: %v", payload["medio_pago"])
 		}
 		responderCallback(s, client, cbID, cbTxt)
 		if messageID > 0 {
 			editarMensajeTelegram(s, client, chatID, messageID, formatearPreviewBorrador(payload, warn), construirTecladoPreview(draftID, tipoNow))
 		}
-	case "cats", "back":
+	case "cats", "mps", "back":
 		var pStr, status string
 		if err := db.QueryRow("SELECT payload_json, status FROM pending_actions WHERE id = ? AND user_id = ? AND chat_id = ?", draftID, user.ID, chatID).Scan(&pStr, &status); err != nil || status != "pending" {
 			return
@@ -515,6 +714,8 @@ func manejarCallbackQuery(s config.Settings, db *sql.DB, client *http.Client, ca
 		if messageID > 0 {
 			if action == "cats" {
 				editarTecladoTelegram(s, client, chatID, messageID, construirTecladoCategorias(draftID))
+			} else if action == "mps" {
+				editarTecladoTelegram(s, client, chatID, messageID, construirTecladoMediosPago(draftID))
 			} else {
 				tipoNow, _ := payload["tipo"].(string)
 				editarTecladoTelegram(s, client, chatID, messageID, construirTecladoPreview(draftID, tipoNow))
@@ -590,8 +791,8 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 			}
 			EnviarMensajeTelegram(
 				s, client, chatID,
-				fmt.Sprintf("👋 *Hola %s · @MistikitoBot (Go + SQLite)*\n\n• Mándame una *captura* o *PDF* y te mostraré una vista previa con botones antes de guardar.\n• Escríbeme o mándame un audio, ej. _'almuerzo 25 soles'_.\n• Comandos: `/balance`, `/cuota`, `/desvincular`", user.DisplayName),
-				nil,
+				fmt.Sprintf("👋 *Hola %s · @MistikitoBot Perú*\n\n• Mándame capturas de *Yape, Plin, banco o PDF* y detecto el medio de pago automáticamente.\n• Escríbeme o manda audio: _'yapeé 14 de menú'_, _'pagué 160 de pollería con Carlos y Ana'_, _'Carlos me yapeó 40'_.\n• Comandos rápidos (sin gastar cuota IA): `/menu`, `/balance`, `/quincena`, `/hormiga`, `/deudas`, `/presupuestos`, `/metas`, `/tarjetas`, `/grati 2000`, `/cuota`", user.DisplayName),
+				construirMenuRapidoPeru(),
 			)
 			return
 		}
@@ -628,8 +829,35 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 		}
 		if cmd == "/balance" {
 			if r, err := services.ObtenerResumenGeneral(db, user.ID); err == nil {
-				EnviarMensajeTelegram(s, client, chatID, fmt.Sprintf("💼 *Resumen actual (%s)*\n• Ingresos: *S/ %.2f*\n• Egresos: *S/ %.2f*\n• Balance Neto: *S/ %.2f*", user.DisplayName, r["total_ingresos"], r["total_egresos"], r["balance_neto"]), nil)
+				EnviarMensajeTelegram(s, client, chatID, fmt.Sprintf("💼 *Resumen actual (%s)*\n• Ingresos: *S/ %.2f*\n• Egresos: *S/ %.2f*\n• Balance Neto: *S/ %.2f*", user.DisplayName, r["total_ingresos"], r["total_egresos"], r["balance_neto"]), construirMenuRapidoPeru())
 			}
+			return
+		}
+		if cmd == "/menu" {
+			EnviarMensajeTelegram(s, client, chatID, "🇵🇪 *Menú rápido de @MistikitoBot*\nElige una consulta instantánea (no consume cuota IA):", construirMenuRapidoPeru())
+			return
+		}
+		if cmd == "/quincena" || cmd == "/hormiga" || cmd == "/deudas" || cmd == "/presupuestos" || cmd == "/metas" || cmd == "/tarjetas" {
+			topic := strings.TrimPrefix(cmd, "/")
+			EnviarMensajeTelegram(s, client, chatID, formatearResumenMenuPeru(db, user, topic), construirMenuRapidoPeru())
+			return
+		}
+		if cmd == "/grati" {
+			fields := strings.Fields(rawText)
+			if len(fields) < 2 {
+				EnviarMensajeTelegram(s, client, chatID, "🎁 Escribe el monto de tu gratificación o CTS, por ejemplo:\n`/grati 2500`", nil)
+				return
+			}
+			val, err := strconv.ParseFloat(strings.ReplaceAll(fields[1], ",", ""), 64)
+			if err != nil || val <= 0 {
+				EnviarMensajeTelegram(s, client, chatID, "⚠️ Monto inválido. Ejemplo: `/grati 2500`", nil)
+				return
+			}
+			r := services.CalcularRepartoGrati(val)
+			EnviarMensajeTelegram(s, client, chatID, fmt.Sprintf(
+				"🎁 *Plan sugerido para tu Grati / CTS (S/ %.2f)*\n• 💳 *40%% Deudas y tarjetas:* S/ %.2f\n• 🛡️ *30%% Fondo de emergencia:* S/ %.2f\n• 🎯 *20%% Metas / Junta / Ahorro:* S/ %.2f\n• 🎉 *10%% Gustos y celebrar:* S/ %.2f",
+				r["monto"], r["deudas_tarjetas"], r["fondo_emergencia"], r["metas_inversion"], r["gustos_celebrar"],
+			), nil)
 			return
 		}
 	}
@@ -670,10 +898,11 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 		if f, ok := ext["monto_original"].(float64); ok {
 			mOrig = &f
 		}
+		mpStr, _ := ext["medio_pago"].(string)
 		draft, err := CrearBorradorTransaccion(
 			db, user.ID, chatID, ext["monto"].(float64), ext["tipo"].(string), ext["categoria"].(string),
 			ext["descripcion"].(string), ext["fecha"].(string), ext["moneda_original"].(string),
-			mOrig, ext["media_hash"].(string), ext["duplicate_warning"].(string), srcMsgID, ext["media_hash"].(string),
+			mOrig, ext["media_hash"].(string), ext["duplicate_warning"].(string), srcMsgID, ext["media_hash"].(string), mpStr,
 		)
 		if err != nil {
 			responderStatusOEnviar(s, client, chatID, statusMsgID, "⚠️ No pude preparar la vista previa de la captura.", nil)
@@ -722,10 +951,11 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 		if f, ok := ext["monto_original"].(float64); ok {
 			mOrig = &f
 		}
+		mpStr, _ := ext["medio_pago"].(string)
 		draft, err := CrearBorradorTransaccion(
 			db, user.ID, chatID, ext["monto"].(float64), ext["tipo"].(string), ext["categoria"].(string),
 			ext["descripcion"].(string), ext["fecha"].(string), ext["moneda_original"].(string),
-			mOrig, ext["media_hash"].(string), ext["duplicate_warning"].(string), srcMsgID, ext["media_hash"].(string),
+			mOrig, ext["media_hash"].(string), ext["duplicate_warning"].(string), srcMsgID, ext["media_hash"].(string), mpStr,
 		)
 		if err != nil {
 			responderStatusOEnviar(s, client, chatID, statusMsgID, "⚠️ No pude preparar la vista previa del PDF.", nil)
@@ -802,7 +1032,19 @@ func manejarMensajeTelegram(s config.Settings, db *sql.DB, client *http.Client, 
 	GuardarMensajeHistorial(db, user.ID, chatID, "user", texto)
 	if len(drafts) > 0 {
 		for i, d := range drafts {
-			if d["kind"] == "subscription" {
+			if d["kind"] == "chanchita" {
+				p := d["payload"].(map[string]any)
+				did := fmt.Sprint(d["id"])
+				amigosRaw, _ := p["amigos"].([]string)
+				amigosTxt := strings.Join(amigosRaw, ", ")
+				txt := fmt.Sprintf("🍕 *Vista previa de Chanchita*\n• Concepto: *%v*\n• Total pagado: *S/ %.2f* (%v)\n• Tu parte (egreso): *S/ %.2f*\n• Por cobrar a (%s): *S/ %.2f c/u*\n\n¿Registro tu parte y las deudas de tus amigos?", p["concepto"], p["monto_total"], p["medio_pago"], p["mi_parte"], amigosTxt, p["cuota"])
+				kb := map[string]any{"inline_keyboard": [][]map[string]any{{{"text": "✅ Confirmar Chanchita", "callback_data": "cb:chanchita:confirm:" + did}, {"text": "❌ Cancelar", "callback_data": "cb:chanchita:cancel:" + did}}}}
+				if i == 0 {
+					responderStatusOEnviar(s, client, chatID, statusMsgID, txt, kb)
+				} else {
+					EnviarMensajeTelegram(s, client, chatID, txt, kb)
+				}
+			} else if d["kind"] == "subscription" {
 				p := d["payload"].(map[string]any)
 				did := fmt.Sprint(d["id"])
 				txt := fmt.Sprintf("🧾 *Vista previa de suscripción*\n• Servicio: *%v*\n• Importe: *%v %.2f*\n• Próximo cobro: `%v`\n\nNo se realizará ningún cargo automático. ¿La guardo?", p["service_name"], p["currency"], p["amount"], p["next_due"])

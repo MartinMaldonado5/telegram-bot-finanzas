@@ -29,21 +29,65 @@ func CalcularSHA256(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func NormalizarMedioPago(raw string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return "Efectivo"
+	}
+	switch {
+	case strings.Contains(v, "yape"):
+		return "Yape"
+	case strings.Contains(v, "plin"):
+		return "Plin"
+	case strings.Contains(v, "crédito") || strings.Contains(v, "credito") || strings.Contains(v, "cmr") || strings.Contains(v, "amex") || strings.Contains(v, "cuota") || strings.Contains(v, "tc"):
+		return "Crédito"
+	case strings.Contains(v, "débito") || strings.Contains(v, "debito") || strings.Contains(v, "tarjeta") || strings.Contains(v, "visa") || strings.Contains(v, "mastercard") || strings.Contains(v, "pos"):
+		return "Débito"
+	case strings.Contains(v, "transfer") || strings.Contains(v, "cci") || strings.Contains(v, "bcp") || strings.Contains(v, "interbank") || strings.Contains(v, "bbva") || strings.Contains(v, "scotiabank") || strings.Contains(v, "banco"):
+		return "Transferencia"
+	case strings.Contains(v, "efectivo") || strings.Contains(v, "cash") || strings.Contains(v, "billete") || strings.Contains(v, "sencillo"):
+		return "Efectivo"
+	default:
+		for _, allowed := range models.MediosPagoPermitidos {
+			if strings.EqualFold(allowed, v) {
+				return allowed
+			}
+		}
+		return "Efectivo"
+	}
+}
+
 func NormalizarCategoria(categoria, tipo string) string {
 	catInput := strings.ToLower(strings.TrimSpace(categoria))
 	catMap := map[string]string{
 		"comida": "Comida", "comidas": "Comida", "alimento": "Comida", "alimentos": "Comida",
 		"restaurante": "Comida", "restaurantes": "Comida", "supermercado": "Comida",
+		"menu": "Comida", "menú": "Comida", "almuerzo": "Comida", "desayuno": "Comida",
+		"cena": "Comida", "polleria": "Comida", "pollería": "Comida", "cevicheria": "Comida",
+		"cevichería": "Comida", "chifa": "Comida", "delivery": "Comida", "rappi": "Comida", "pedidosya": "Comida",
+		"mercado": "Mercado", "bodega": "Mercado", "tambo": "Mercado", "mass": "Mercado",
+		"abarrotes": "Mercado", "minimarket": "Mercado", "plaza vea": "Mercado", "metro": "Mercado", "tottus": "Mercado", "wong": "Mercado",
 		"transporte": "Transporte", "transportes": "Transporte", "taxi": "Transporte",
-		"taxis": "Transporte", "uber": "Transporte", "bus": "Transporte",
-		"pasaje": "Transporte", "pasajes": "Transporte", "combustible": "Transporte",
-		"sueldo": "Sueldo", "sueldos": "Sueldo", "salario": "Sueldo",
-		"ingreso": "Sueldo", "honorarios": "Sueldo", "pago": "Sueldo", "abono": "Sueldo",
-		"hogar": "Hogar", "casa": "Hogar", "alquiler": "Hogar",
-		"servicios": "Hogar", "luz": "Hogar", "agua": "Hogar", "internet": "Hogar",
+		"taxis": "Transporte", "uber": "Transporte", "indrive": "Transporte", "cabify": "Transporte", "didi": "Transporte",
+		"bus": "Transporte", "combi": "Transporte", "micro": "Transporte", "corredor": "Transporte",
+		"metropolitano": "Transporte", "tren": "Transporte", "mototaxi": "Transporte",
+		"pasaje": "Transporte", "pasajes": "Transporte", "combustible": "Transporte", "gasolina": "Transporte", "peaje": "Transporte", "soat": "Transporte",
+		"hogar": "Hogar", "casa": "Hogar", "alquiler": "Hogar", "depa": "Hogar", "departamento": "Hogar", "mantenimiento": "Hogar",
+		"servicios": "Servicios", "recibo": "Servicios", "recibos": "Servicios",
+		"luz": "Servicios", "luz del sur": "Servicios", "enel": "Servicios", "pluz": "Servicios",
+		"agua": "Servicios", "sedapal": "Servicios", "gas": "Servicios", "calidda": "Servicios", "cálidda": "Servicios",
+		"internet": "Servicios", "win": "Servicios", "movistar": "Servicios", "claro": "Servicios", "entel": "Servicios", "bitel": "Servicios", "celular": "Servicios", "recarga": "Servicios",
+		"salud": "Salud", "farmacia": "Salud", "botica": "Salud", "inkafarma": "Salud", "mifarma": "Salud", "medico": "Salud", "médico": "Salud", "clinica": "Salud", "clínica": "Salud", "eps": "Salud",
+		"educacion": "Educación", "educación": "Educación", "universidad": "Educación", "instituto": "Educación", "colegio": "Educación", "curso": "Educación", "matricula": "Educación", "matrícula": "Educación", "pension": "Educación", "pensión": "Educación",
+		"salidas": "Salidas", "salida": "Salidas", "amigos": "Salidas", "chelas": "Salidas", "bar": "Salidas", "tono": "Salidas", "fiesta": "Salidas", "pichanga": "Salidas", "chanchita": "Salidas", "cumpleaños": "Salidas", "regalo": "Salidas",
+		"compras": "Compras", "ropa": "Compras", "zapatillas": "Compras", "tecnologia": "Compras", "tecnología": "Compras", "tienda": "Compras", "shopping": "Compras",
 		"entretenimiento": "Entretenimiento", "diversion": "Entretenimiento", "diversión": "Entretenimiento",
-		"cine": "Entretenimiento", "salida": "Entretenimiento", "ocio": "Entretenimiento",
-		"suscripcion": "Entretenimiento", "suscripción": "Entretenimiento",
+		"cine": "Entretenimiento", "ocio": "Entretenimiento", "suscripcion": "Entretenimiento", "suscripción": "Entretenimiento", "streaming": "Entretenimiento", "netflix": "Entretenimiento", "spotify": "Entretenimiento",
+		"tarjetas": "Tarjetas", "tarjeta": "Tarjetas", "cuota": "Tarjetas", "cuotas": "Tarjetas", "prestamo": "Tarjetas", "préstamo": "Tarjetas", "banco": "Tarjetas", "deuda": "Tarjetas",
+		"ahorro": "Ahorro", "ahorros": "Ahorro", "junta": "Ahorro", "pandero": "Ahorro", "meta": "Ahorro", "inversion": "Ahorro", "inversión": "Ahorro", "fondo": "Ahorro",
+		"sueldo": "Sueldo", "sueldos": "Sueldo", "salario": "Sueldo", "quincena": "Sueldo", "planilla": "Sueldo",
+		"ingreso": "Sueldo", "honorarios": "Sueldo", "pago": "Sueldo", "abono": "Sueldo",
+		"extras": "Extras", "cachuelo": "Extras", "cachuelos": "Extras", "grati": "Extras", "gratificacion": "Extras", "gratificación": "Extras", "cts": "Extras", "bono": "Extras", "comision": "Extras", "comisión": "Extras", "venta": "Extras", "reembolso": "Extras",
 		"otros": "Otros", "otro": "Otros", "varios": "Otros",
 	}
 	if mapped, ok := catMap[catInput]; ok {
@@ -116,6 +160,7 @@ func InsertarTransaccionExec(
 	tipo, categoria, descripcion, fecha, monedaOriginal string,
 	montoOriginal *float64,
 	mediaHash *string,
+	medioPagoOpt ...string,
 ) (models.TransactionResponse, error) {
 	if strings.TrimSpace(userID) == "" {
 		return models.TransactionResponse{}, fmt.Errorf("Usuario requerido.")
@@ -143,6 +188,11 @@ func InsertarTransaccionExec(
 	if montoOriginal != nil {
 		mOrig = *montoOriginal
 	}
+	rawMP := ""
+	if len(medioPagoOpt) > 0 {
+		rawMP = medioPagoOpt[0]
+	}
+	medioPago := NormalizarMedioPago(rawMP)
 
 	var mhArg any
 	if mediaHash != nil && *mediaHash != "" {
@@ -150,9 +200,9 @@ func InsertarTransaccionExec(
 	}
 
 	_, err := exec.Exec(
-		`INSERT INTO transactions (id, user_id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		txID, userID, monto, tipoClean, catClean, descClean, fechaStr, fechaReg, monOrig, mOrig, mhArg,
+		`INSERT INTO transactions (id, user_id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, medio_pago, media_hash)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		txID, userID, monto, tipoClean, catClean, descClean, fechaStr, fechaReg, monOrig, mOrig, medioPago, mhArg,
 	)
 	if err != nil {
 		return models.TransactionResponse{}, err
@@ -177,6 +227,7 @@ func InsertarTransaccionExec(
 		Fecha:         fechaStr,
 		FechaRegistro: fechaReg,
 		Moneda:        "PEN",
+		MedioPago:     medioPago,
 	}, nil
 }
 
@@ -187,12 +238,13 @@ func InsertarTransaccion(
 	tipo, categoria, descripcion, fecha, monedaOriginal string,
 	montoOriginal *float64,
 	mediaHash *string,
+	medioPagoOpt ...string,
 ) (models.TransactionResponse, error) {
 	tx, err := db.Begin()
 	if err != nil {
 		return models.TransactionResponse{}, err
 	}
-	res, err := InsertarTransaccionExec(tx, userID, monto, tipo, categoria, descripcion, fecha, monedaOriginal, montoOriginal, mediaHash)
+	res, err := InsertarTransaccionExec(tx, userID, monto, tipo, categoria, descripcion, fecha, monedaOriginal, montoOriginal, mediaHash, medioPagoOpt...)
 	if err != nil {
 		_ = tx.Rollback()
 		return models.TransactionResponse{}, err
@@ -248,7 +300,7 @@ func ObtenerResumenGeneral(db *sql.DB, userID string) (map[string]any, error) {
 
 func ListarTransaccionesDB(db *sql.DB, userID string, limit int) ([]models.TransactionResponse, error) {
 	rows, err := db.Query(
-		`SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro
+		`SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro, COALESCE(NULLIF(medio_pago, ''), 'Efectivo')
 		 FROM transactions WHERE user_id = ? AND deleted_at IS NULL
 		 ORDER BY fecha DESC, fecha_registro DESC LIMIT ?`,
 		userID, limit,
@@ -260,7 +312,7 @@ func ListarTransaccionesDB(db *sql.DB, userID string, limit int) ([]models.Trans
 	out := []models.TransactionResponse{}
 	for rows.Next() {
 		var t models.TransactionResponse
-		if err := rows.Scan(&t.ID, &t.Monto, &t.Tipo, &t.Categoria, &t.Descripcion, &t.Fecha, &t.FechaRegistro); err == nil {
+		if err := rows.Scan(&t.ID, &t.Monto, &t.Tipo, &t.Categoria, &t.Descripcion, &t.Fecha, &t.FechaRegistro, &t.MedioPago); err == nil {
 			t.Moneda = "PEN"
 			out = append(out, t)
 		}
@@ -310,7 +362,7 @@ func BuscarTransaccionesDB(
 	}
 	args = append(args, limit)
 	query := fmt.Sprintf(
-		"SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro FROM transactions WHERE %s ORDER BY fecha DESC, fecha_registro DESC LIMIT ?",
+		"SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro, COALESCE(NULLIF(medio_pago, ''), 'Efectivo') FROM transactions WHERE %s ORDER BY fecha DESC, fecha_registro DESC LIMIT ?",
 		strings.Join(clauses, " AND "),
 	)
 	rows, err := db.Query(query, args...)
@@ -321,7 +373,7 @@ func BuscarTransaccionesDB(
 	out := []models.TransactionResponse{}
 	for rows.Next() {
 		var t models.TransactionResponse
-		if err := rows.Scan(&t.ID, &t.Monto, &t.Tipo, &t.Categoria, &t.Descripcion, &t.Fecha, &t.FechaRegistro); err == nil {
+		if err := rows.Scan(&t.ID, &t.Monto, &t.Tipo, &t.Categoria, &t.Descripcion, &t.Fecha, &t.FechaRegistro, &t.MedioPago); err == nil {
 			t.Moneda = "PEN"
 			out = append(out, t)
 		}
@@ -337,14 +389,14 @@ func ArchivarTransaccion(db *sql.DB, userID, txID string) (string, map[string]an
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var id, tipo, cat, desc, fecha, fechaReg, monOrig string
+	var id, tipo, cat, desc, fecha, fechaReg, monOrig, medioPago string
 	var monto float64
 	var montoOrig sql.NullFloat64
 	var mediaHash sql.NullString
 	err = tx.QueryRow(
-		"SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash FROM transactions WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+		"SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, COALESCE(NULLIF(medio_pago, ''), 'Efectivo'), media_hash FROM transactions WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
 		txID, userID,
-	).Scan(&id, &monto, &tipo, &cat, &desc, &fecha, &fechaReg, &monOrig, &montoOrig, &mediaHash)
+	).Scan(&id, &monto, &tipo, &cat, &desc, &fecha, &fechaReg, &monOrig, &montoOrig, &medioPago, &mediaHash)
 
 	if errors.Is(err, sql.ErrNoRows) {
 		var archID, archAt string
@@ -359,9 +411,9 @@ func ArchivarTransaccion(db *sql.DB, userID, txID string) (string, map[string]an
 	}
 
 	_, err = tx.Exec(
-		`INSERT INTO deleted_transactions (id, user_id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash, deleted_at, deletion_reason)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'user')`,
-		id, userID, monto, tipo, cat, desc, fecha, fechaReg, monOrig, montoOrig, mediaHash, deletedAt,
+		`INSERT INTO deleted_transactions (id, user_id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, medio_pago, media_hash, deleted_at, deletion_reason)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'user')`,
+		id, userID, monto, tipo, cat, desc, fecha, fechaReg, monOrig, montoOrig, medioPago, mediaHash, deletedAt,
 	)
 	if err != nil {
 		return "", nil, err
@@ -428,14 +480,14 @@ func RestaurarTransaccion(db *sql.DB, userID, txID string) (models.TransactionRe
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var id, tipo, cat, desc, fecha, fechaReg, monOrig string
+	var id, tipo, cat, desc, fecha, fechaReg, monOrig, medioPago string
 	var monto float64
 	var montoOrig sql.NullFloat64
 	var mediaHash sql.NullString
 	err = tx.QueryRow(
-		"SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash FROM deleted_transactions WHERE id = ? AND user_id = ?",
+		"SELECT id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, COALESCE(NULLIF(medio_pago, ''), 'Efectivo'), media_hash FROM deleted_transactions WHERE id = ? AND user_id = ?",
 		txID, userID,
-	).Scan(&id, &monto, &tipo, &cat, &desc, &fecha, &fechaReg, &monOrig, &montoOrig, &mediaHash)
+	).Scan(&id, &monto, &tipo, &cat, &desc, &fecha, &fechaReg, &monOrig, &montoOrig, &medioPago, &mediaHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return models.TransactionResponse{}, fmt.Errorf("%w: No se encontró la transacción en la papelera.", ErrNotFound)
 	}
@@ -449,9 +501,9 @@ func RestaurarTransaccion(db *sql.DB, userID, txID string) (models.TransactionRe
 		_, err = tx.Exec("UPDATE transactions SET deleted_at = NULL WHERE id = ? AND user_id = ?", txID, userID)
 	} else {
 		_, err = tx.Exec(
-			`INSERT INTO transactions (id, user_id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, media_hash, deleted_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-			id, userID, monto, tipo, cat, desc, fecha, fechaReg, monOrig, montoOrig, mediaHash,
+			`INSERT INTO transactions (id, user_id, monto, tipo, categoria, descripcion, fecha, fecha_registro, moneda_original, monto_original, medio_pago, media_hash, deleted_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+			id, userID, monto, tipo, cat, desc, fecha, fechaReg, monOrig, montoOrig, medioPago, mediaHash,
 		)
 	}
 	if err != nil {
@@ -465,6 +517,6 @@ func RestaurarTransaccion(db *sql.DB, userID, txID string) (models.TransactionRe
 	}
 	return models.TransactionResponse{
 		ID: id, Monto: monto, Tipo: tipo, Categoria: cat,
-		Descripcion: desc, Fecha: fecha, FechaRegistro: fechaReg, Moneda: "PEN",
+		Descripcion: desc, Fecha: fecha, FechaRegistro: fechaReg, Moneda: "PEN", MedioPago: medioPago,
 	}, nil
 }

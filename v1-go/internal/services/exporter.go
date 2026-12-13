@@ -26,13 +26,18 @@ func GenerarCSVTransacciones(transacciones []models.TransactionResponse) []byte 
 	var buf bytes.Buffer
 	buf.Write([]byte{0xEF, 0xBB, 0xBF}) // UTF-8 BOM
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"ID", "Fecha", "Tipo", "Categoría", "Descripción", "Monto (PEN)", "Fecha Registro"})
+	_ = w.Write([]string{"ID", "Fecha", "Tipo", "Categoría", "Medio de Pago", "Descripción", "Monto (PEN)", "Fecha Registro"})
 	for _, tx := range transacciones {
+		mp := tx.MedioPago
+		if mp == "" {
+			mp = "Efectivo"
+		}
 		_ = w.Write([]string{
 			sanitizeCSVCell(tx.ID),
 			sanitizeCSVCell(tx.Fecha),
 			sanitizeCSVCell(tx.Tipo),
 			sanitizeCSVCell(tx.Categoria),
+			sanitizeCSVCell(mp),
 			sanitizeCSVCell(tx.Descripcion),
 			fmt.Sprintf("%.2f", tx.Monto),
 			sanitizeCSVCell(tx.FechaRegistro),
@@ -60,7 +65,7 @@ func GenerarXLSXTransacciones(transacciones []models.TransactionResponse) ([]byt
 	})
 	numStyle, _ := f.NewStyle(&excelize.Style{NumFmt: 4}) // #,##0.00
 
-	headers := []string{"ID", "Fecha", "Tipo", "Categoría", "Descripción", "Monto (PEN)", "Fecha Registro"}
+	headers := []string{"ID", "Fecha", "Tipo", "Categoría", "Medio de Pago", "Descripción", "Monto (PEN)", "Fecha Registro"}
 	for i, h := range headers {
 		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
 		_ = f.SetCellValue(sheetTx, cell, h)
@@ -77,24 +82,30 @@ func GenerarXLSXTransacciones(transacciones []models.TransactionResponse) ([]byt
 		} else if tipo == "egreso" {
 			totalEgresos += tx.Monto
 		}
+		mp := tx.MedioPago
+		if mp == "" {
+			mp = "Efectivo"
+		}
 		_ = f.SetCellValue(sheetTx, fmt.Sprintf("A%d", row), tx.ID)
 		_ = f.SetCellValue(sheetTx, fmt.Sprintf("B%d", row), tx.Fecha)
 		_ = f.SetCellValue(sheetTx, fmt.Sprintf("C%d", row), tipo)
 		_ = f.SetCellValue(sheetTx, fmt.Sprintf("D%d", row), tx.Categoria)
-		_ = f.SetCellValue(sheetTx, fmt.Sprintf("E%d", row), tx.Descripcion)
-		mCell := fmt.Sprintf("F%d", row)
+		_ = f.SetCellValue(sheetTx, fmt.Sprintf("E%d", row), mp)
+		_ = f.SetCellValue(sheetTx, fmt.Sprintf("F%d", row), tx.Descripcion)
+		mCell := fmt.Sprintf("G%d", row)
 		_ = f.SetCellValue(sheetTx, mCell, tx.Monto)
 		_ = f.SetCellStyle(sheetTx, mCell, mCell, numStyle)
-		_ = f.SetCellValue(sheetTx, fmt.Sprintf("G%d", row), tx.FechaRegistro)
+		_ = f.SetCellValue(sheetTx, fmt.Sprintf("H%d", row), tx.FechaRegistro)
 	}
 
 	_ = f.SetColWidth(sheetTx, "A", "A", 18)
 	_ = f.SetColWidth(sheetTx, "B", "B", 13)
 	_ = f.SetColWidth(sheetTx, "C", "C", 11)
 	_ = f.SetColWidth(sheetTx, "D", "D", 18)
-	_ = f.SetColWidth(sheetTx, "E", "E", 42)
-	_ = f.SetColWidth(sheetTx, "F", "F", 15)
-	_ = f.SetColWidth(sheetTx, "G", "G", 26)
+	_ = f.SetColWidth(sheetTx, "E", "E", 16)
+	_ = f.SetColWidth(sheetTx, "F", "F", 40)
+	_ = f.SetColWidth(sheetTx, "G", "G", 15)
+	_ = f.SetColWidth(sheetTx, "H", "H", 26)
 
 	sheetRes := "Resumen"
 	_, _ = f.NewSheet(sheetRes)

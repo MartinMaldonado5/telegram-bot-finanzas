@@ -1,16 +1,18 @@
-const CACHE_NAME = 'finanzas-ios-shell-v6';
+const CACHE_NAME = 'finanzas-ios-shell-v7';
 const SHELL_ASSETS = [
-  '/static/vendor/lenis.min.js?v=6',
-  '/static/styles.css?v=6',
-  '/static/app.js?v=6',
+  '/static/styles.css?v=7',
+  '/static/vendor/lenis.min.js?v=7',
+  '/static/peru.js?v=7',
+  '/static/app.js?v=7',
   '/manifest.webmanifest',
+  '/favicon.ico',
+  '/apple-touch-icon.png',
   '/icon-192.png',
-  '/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).catch(() => undefined)
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).catch(() => {})
   );
   self.skipWaiting();
 });
@@ -31,28 +33,29 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (
-    url.pathname === '/' ||
-    url.pathname.startsWith('/auth') ||
     url.pathname.startsWith('/transacciones') ||
     url.pathname.startsWith('/resumen') ||
+    url.pathname.startsWith('/insights') ||
     url.pathname.startsWith('/deudas') ||
+    url.pathname.startsWith('/chanchita') ||
+    url.pathname.startsWith('/presupuestos') ||
+    url.pathname.startsWith('/metas') ||
+    url.pathname.startsWith('/tarjetas') ||
     url.pathname.startsWith('/recordatorios') ||
     url.pathname.startsWith('/suscripciones') ||
-    url.pathname === '/health' ||
-    url.pathname === '/ws'
+    url.pathname.startsWith('/auth') ||
+    url.pathname.startsWith('/ws') ||
+    url.pathname === '/health'
   ) {
     return;
   }
 
-  // Network-first para /static/ e iconos para reflejar actualizaciones en la primera recarga
-  if (url.pathname.startsWith('/static/') || url.pathname.endsWith('.png')) {
+  if (url.pathname.startsWith('/static/') || url.pathname === '/manifest.webmanifest') {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
           return res;
         })
         .catch(() => caches.match(req))

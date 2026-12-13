@@ -8,7 +8,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Finanzas">
     <meta name="mobile-web-app-capable" content="yes">
-    <title>Finanzas Personal · Go + IA</title>
+    <title>Finanzas Personal Perú · Go + IA</title>
 
     <link rel="icon" type="image/svg+xml" href="/favicon.ico">
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
@@ -18,7 +18,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
-    <link rel="stylesheet" href="/static/styles.css?v=6">
+    <link rel="stylesheet" href="/static/styles.css?v=7">
 
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
 </head>
@@ -37,7 +37,7 @@
                     <i class="fa-solid fa-wallet"></i>
                 </div>
                 <h1 id="login-heading">Finanzas Personal</h1>
-                <p id="login-subtitle">Tu espacio privado · Go + @MistikitoBot</p>
+                <p id="login-subtitle">Tu espacio privado Perú · Go + @MistikitoBot</p>
             </div>
 
             <div class="segmented-control" id="auth-mode-seg" style="margin-bottom: 1.15rem;">
@@ -95,7 +95,7 @@
                 </div>
                 <div>
                     <div class="sidebar-brand-title">Finanzas Personal</div>
-                    <div class="sidebar-brand-sub" id="sidebar-user-label">Panel en vivo · Go</div>
+                    <div class="sidebar-brand-sub" id="sidebar-user-label">Panel en vivo · Perú</div>
                 </div>
             </div>
 
@@ -108,21 +108,21 @@
                         </button>
                     </li>
                     <li>
-                        <button type="button" class="sidebar-menu-btn" data-section="sec-transactions" data-title="Movimientos" data-kicker="Ingresos y egresos">
+                        <button type="button" class="sidebar-menu-btn" data-section="sec-transactions" data-title="Movimientos y Topes" data-kicker="Ingresos, egresos y presupuestos">
                             <i class="fa-solid fa-money-bill-transfer" aria-hidden="true"></i>
                             <span class="nav-label">Movimientos</span>
                         </button>
                     </li>
                     <li>
-                        <button type="button" class="sidebar-menu-btn" data-section="sec-debts" data-title="Deudas y Avisos" data-kicker="Pendientes">
+                        <button type="button" class="sidebar-menu-btn" data-section="sec-debts" data-title="Deudas y Amigos" data-kicker="Chanchita, préstamos y avisos">
                             <i class="fa-solid fa-hand-holding-dollar" aria-hidden="true"></i>
                             <span class="nav-label">Deudas</span>
                         </button>
                     </li>
                     <li>
-                        <button type="button" class="sidebar-menu-btn" data-section="sec-subscriptions" data-title="Suscripciones" data-kicker="Cobros recurrentes">
-                            <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>
-                            <span class="nav-label">Suscr.</span>
+                        <button type="button" class="sidebar-menu-btn" data-section="sec-subscriptions" data-title="Fijos, Metas y Tarjetas" data-kicker="Recibos, juntas y cuotas">
+                            <i class="fa-solid fa-layer-group" aria-hidden="true"></i>
+                            <span class="nav-label">Fijos</span>
                         </button>
                     </li>
                     <li>
@@ -167,10 +167,12 @@
                 <!-- SECCIÓN 1: RESUMEN -->
                 <section id="sec-dashboard" class="app-section active">
                     <div class="section-toolbar">
-                        <div class="segmented-control" id="month-filter-seg" role="group" aria-label="Periodo de análisis">
-                            <button type="button" class="seg-btn active" data-month="all">Todo</button>
+                        <div class="segmented-control segmented-scroll" id="month-filter-seg" role="group" aria-label="Periodo de análisis">
+                            <button type="button" class="seg-btn" data-month="week">Semana</button>
+                            <button type="button" class="seg-btn" data-month="quincena">Quincena</button>
                             <button type="button" class="seg-btn" data-month="this_month">Este mes</button>
                             <button type="button" class="seg-btn" data-month="last_month">Mes pasado</button>
+                            <button type="button" class="seg-btn active" data-month="all">Todo</button>
                         </div>
                     </div>
 
@@ -190,7 +192,7 @@
                                 <span class="summary-badge green"><i class="fa-solid fa-arrow-trend-up"></i></span>
                             </div>
                             <div class="amount positive tabular" id="sum-ingresos">S/ 0.00</div>
-                            <span class="summary-sub">Entradas registradas</span>
+                            <span class="summary-sub">Sueldo, quincena y extras</span>
                         </article>
 
                         <article class="summary-card">
@@ -199,11 +201,54 @@
                                 <span class="summary-badge red"><i class="fa-solid fa-arrow-trend-down"></i></span>
                             </div>
                             <div class="amount negative tabular" id="sum-egresos">S/ 0.00</div>
-                            <span class="summary-sub">Gastos y renovaciones</span>
+                            <span class="summary-sub">Yape, Plin, efectivo y tarjetas</span>
                         </article>
                     </div>
 
                     <div id="alert-container"></div>
+
+                    <!-- Insights Perú: Radar Gasto Hormiga · Medios de Pago · Regla 50/30/20 -->
+                    <div class="peru-insights-grid" id="peru-insights-grid">
+                        <article class="insight-card">
+                            <div class="insight-head">
+                                <span class="insight-title"><i class="fa-solid fa-bug" style="color:var(--ios-amber);"></i> Radar Gasto Hormiga</span>
+                                <span class="pill-badge paused tabular" id="hormiga-count-pill">0 mov.</span>
+                            </div>
+                            <div class="insight-value tabular" id="hormiga-total">S/ 0.00</div>
+                            <div class="insight-sub" id="hormiga-detail">Consumos ≤ S/ 20 · 0% por Yape/Plin</div>
+                        </article>
+
+                        <article class="insight-card">
+                            <div class="insight-head">
+                                <span class="insight-title"><i class="fa-solid fa-mobile-screen-button" style="color:#c084fc;"></i> Medios de pago</span>
+                                <span class="pill-badge soon">Egresos</span>
+                            </div>
+                            <div class="payment-chips-wrap" id="dashboard-payment-breakdown">
+                                <span class="helper-note" style="margin:0;">Sin egresos en este periodo.</span>
+                            </div>
+                        </article>
+
+                        <article class="insight-card">
+                            <div class="insight-head">
+                                <span class="insight-title"><i class="fa-solid fa-sliders" style="color:var(--ios-green);"></i> Regla 50 / 30 / 20</span>
+                                <span class="pill-badge active">Salud</span>
+                            </div>
+                            <div class="rule-bars" id="dashboard-rule-503020">
+                                <div class="rule-row">
+                                    <div class="rule-labels"><span>Necesidades (50%)</span><strong class="tabular" id="rule-nec-pct">0%</strong></div>
+                                    <div class="progress-track"><div class="progress-fill cyan" id="rule-nec-bar" style="width:0%"></div></div>
+                                </div>
+                                <div class="rule-row">
+                                    <div class="rule-labels"><span>Gustos / Salidas (30%)</span><strong class="tabular" id="rule-gus-pct">0%</strong></div>
+                                    <div class="progress-track"><div class="progress-fill amber" id="rule-gus-bar" style="width:0%"></div></div>
+                                </div>
+                                <div class="rule-row">
+                                    <div class="rule-labels"><span>Ahorro / Deudas (20%)</span><strong class="tabular" id="rule-aho-pct">0%</strong></div>
+                                    <div class="progress-track"><div class="progress-fill green" id="rule-aho-bar" style="width:0%"></div></div>
+                                </div>
+                            </div>
+                        </article>
+                    </div>
 
                     <div class="main-grid">
                         <div class="section-card">
@@ -230,372 +275,814 @@
                     </div>
                 </section>
 
-                <!-- SECCIÓN 2: MOVIMIENTOS -->
+                <!-- SECCIÓN 2: MOVIMIENTOS Y PRESUPUESTOS -->
                 <section id="sec-transactions" class="app-section">
-                    <div class="main-grid">
-                        <div class="section-card" id="finance-form-card">
-                            <div class="section-card-head">
-                                <h2><i class="fa-solid fa-circle-plus"></i> <span id="form-title">Nueva Transacción</span></h2>
-                            </div>
+                    <div class="section-toolbar">
+                        <div class="segmented-control" id="tx-subtab-seg" role="group" aria-label="Subsección movimientos">
+                            <button type="button" class="seg-btn active" data-mode="ledger"><i class="fa-solid fa-list"></i> Movimientos</button>
+                            <button type="button" class="seg-btn" data-mode="budgets"><i class="fa-solid fa-gauge-high"></i> Presupuestos (Topes)</button>
+                        </div>
+                    </div>
 
-                            <div class="segmented-control" id="tx-create-mode-seg" style="margin-bottom: 1rem;">
-                                <button type="button" class="seg-btn active" data-mode="manual"><i class="fa-solid fa-pen"></i> Manual</button>
-                                <button type="button" class="seg-btn" data-mode="scan"><i class="fa-solid fa-camera"></i> Escanear IA</button>
-                            </div>
-
-                            <form id="finance-form">
-                                <div class="form-group">
-                                    <label>Tipo de movimiento</label>
-                                    <div class="segmented-control" id="tx-type-seg" role="group" aria-label="Tipo">
-                                        <button type="button" class="seg-btn active" data-value="egreso"><i class="fa-solid fa-arrow-down"></i> Egreso</button>
-                                        <button type="button" class="seg-btn" data-value="ingreso"><i class="fa-solid fa-arrow-up"></i> Ingreso</button>
-                                    </div>
-                                    <input type="hidden" id="tipo" value="egreso">
+                    <div id="tx-ledger-pane">
+                        <div class="main-grid">
+                            <div class="section-card" id="finance-form-card">
+                                <div class="section-card-head">
+                                    <h2><i class="fa-solid fa-circle-plus"></i> <span id="form-title">Nueva Transacción</span></h2>
                                 </div>
 
-                                <div class="form-grid-2">
+                                <div class="segmented-control" id="tx-create-mode-seg" style="margin-bottom: 0.9rem;">
+                                    <button type="button" class="seg-btn active" data-mode="manual"><i class="fa-solid fa-pen"></i> Manual</button>
+                                    <button type="button" class="seg-btn" data-mode="scan"><i class="fa-solid fa-camera"></i> Escanear IA</button>
+                                </div>
+
+                                <form id="finance-form">
+                                    <div class="quick-presets-bar" id="main-quick-presets" aria-label="Atajos peruanos rápidos">
+                                        <button type="button" class="preset-chip" data-preset="menu">🍽️ Menú S/ 12</button>
+                                        <button type="button" class="preset-chip" data-preset="pasaje">🚌 Pasaje S/ 3</button>
+                                        <button type="button" class="preset-chip" data-preset="taxi">🚕 Taxi S/ 15</button>
+                                        <button type="button" class="preset-chip" data-preset="bodega">🛒 Bodega</button>
+                                        <button type="button" class="preset-chip" data-preset="cafe">☕ Tambo / Café</button>
+                                        <button type="button" class="preset-chip" data-preset="quincena">💼 Quincena</button>
+                                    </div>
+
                                     <div class="form-group">
-                                        <label for="monto">Monto</label>
-                                        <input type="number" step="0.01" min="0.01" inputmode="decimal" class="form-control" id="monto" placeholder="0.00" required>
+                                        <label>Tipo de movimiento</label>
+                                        <div class="segmented-control" id="tx-type-seg" role="group" aria-label="Tipo">
+                                            <button type="button" class="seg-btn active" data-value="egreso"><i class="fa-solid fa-arrow-down"></i> Egreso</button>
+                                            <button type="button" class="seg-btn" data-value="ingreso"><i class="fa-solid fa-arrow-up"></i> Ingreso</button>
+                                        </div>
+                                        <input type="hidden" id="tipo" value="egreso">
                                     </div>
+
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="monto">Monto</label>
+                                            <input type="number" step="0.01" min="0.01" inputmode="decimal" class="form-control" id="monto" placeholder="0.00" required>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="moneda">Moneda</label>
+                                            <select class="form-control" id="moneda" required>
+                                                <option value="PEN" selected>PEN (S/)</option>
+                                                <option value="USD">USD ($)</option>
+                                                <option value="EUR">EUR (€)</option>
+                                            </select>
+                                        </div>
+                                    </div>
+
                                     <div class="form-group">
-                                        <label for="moneda">Moneda</label>
-                                        <select class="form-control" id="moneda" required>
-                                            <option value="PEN" selected>PEN (S/)</option>
-                                            <option value="USD">USD ($)</option>
-                                            <option value="EUR">EUR (€)</option>
-                                        </select>
+                                        <label>Medio de pago</label>
+                                        <div class="mp-chips-row" id="main-mp-chips">
+                                            <button type="button" class="mp-chip active" data-mp="Yape">Yape</button>
+                                            <button type="button" class="mp-chip" data-mp="Plin">Plin</button>
+                                            <button type="button" class="mp-chip" data-mp="Efectivo">Efectivo</button>
+                                            <button type="button" class="mp-chip" data-mp="Débito">Débito</button>
+                                            <button type="button" class="mp-chip" data-mp="Crédito">Crédito</button>
+                                            <button type="button" class="mp-chip" data-mp="Transferencia">Transfer.</button>
+                                        </div>
+                                        <input type="hidden" id="medio-pago" value="Yape">
                                     </div>
-                                </div>
 
-                                <div class="form-grid-2">
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="categoria">Categoría</label>
+                                            <select class="form-control" id="categoria" required>
+                                                <option value="Comida" selected>Comida / Menú</option>
+                                                <option value="Mercado">Mercado / Bodega</option>
+                                                <option value="Transporte">Transporte / Pasajes</option>
+                                                <option value="Hogar">Hogar / Alquiler</option>
+                                                <option value="Servicios">Servicios / Recibos</option>
+                                                <option value="Salud">Salud / Farmacia</option>
+                                                <option value="Educación">Educación</option>
+                                                <option value="Salidas">Salidas y Amigos</option>
+                                                <option value="Compras">Compras / Ropa</option>
+                                                <option value="Entretenimiento">Entretenimiento</option>
+                                                <option value="Tarjetas">Tarjetas / Cuotas</option>
+                                                <option value="Ahorro">Ahorro / Junta</option>
+                                                <option value="Sueldo">Sueldo / Quincena</option>
+                                                <option value="Extras">Extras / Cachuelo / Grati</option>
+                                                <option value="Otros">Otros</option>
+                                            </select>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="fecha">Fecha</label>
+                                            <input type="date" class="form-control" id="fecha" required>
+                                        </div>
+                                    </div>
+
                                     <div class="form-group">
-                                        <label for="categoria">Categoría</label>
-                                        <select class="form-control" id="categoria" required>
-                                            <option value="Comida">Comida</option>
-                                            <option value="Transporte">Transporte</option>
-                                            <option value="Hogar">Hogar</option>
-                                            <option value="Entretenimiento">Entretenimiento</option>
-                                            <option value="Sueldo">Sueldo</option>
-                                            <option value="Otros" selected>Otros</option>
-                                        </select>
+                                        <label for="descripcion">Descripción</label>
+                                        <input type="text" class="form-control" id="descripcion" maxlength="500" placeholder="Ej: Menú ejecutivo, Yape bodega, Metropolitano...">
                                     </div>
-                                    <div class="form-group">
-                                        <label for="fecha">Fecha</label>
-                                        <input type="date" class="form-control" id="fecha" required>
+
+                                    <div class="btn-row">
+                                        <button type="submit" id="btn-tx-submit" class="btn btn-grow">
+                                            <i class="fa-solid fa-check"></i>
+                                            <span id="btn-tx-submit-label">Guardar movimiento</span>
+                                        </button>
+                                        <button type="button" id="btn-tx-cancel-edit" class="btn btn-secondary btn-shrink" hidden>
+                                            Cancelar
+                                        </button>
                                     </div>
-                                </div>
+                                </form>
 
-                                <div class="form-group">
-                                    <label for="descripcion">Descripción</label>
-                                    <input type="text" class="form-control" id="descripcion" maxlength="500" placeholder="Ej: Supermercado, taxi, sueldo...">
-                                </div>
-
-                                <div class="btn-row">
-                                    <button type="submit" id="btn-tx-submit" class="btn btn-grow">
-                                        <i class="fa-solid fa-check"></i>
-                                        <span id="btn-tx-submit-label">Guardar movimiento</span>
-                                    </button>
-                                    <button type="button" id="btn-tx-cancel-edit" class="btn btn-secondary btn-shrink" hidden>
-                                        Cancelar
-                                    </button>
-                                </div>
-                            </form>
-
-                            <div id="tx-scan-pane" hidden>
-                                <p style="font-size:0.86rem; color:var(--text-muted); margin-bottom:0.85rem;">
-                                    Sube una captura de Yape/Plin, boleta o PDF para que la IA lo clasifique y guarde automáticamente.
-                                </p>
-                                <div id="drop-zone" class="drop-zone" role="button" tabindex="0" aria-label="Subir captura o PDF para analizar">
-                                    <input type="file" id="receipt-file" accept="image/*,application/pdf,.pdf" hidden>
-                                    <div id="drop-zone-content">
-                                        <i class="fa-solid fa-cloud-arrow-up drop-zone-icon"></i>
-                                        <strong style="display:block; font-size:0.95rem; margin-bottom:0.25rem;">Toca o arrastra tu captura o PDF</strong>
-                                        <span style="font-size:0.8rem; color:var(--text-muted);">Compatible con cámara iOS/Android, imágenes y PDF hasta 20 MB</span>
-                                    </div>
-                                    <div id="drop-zone-loading" hidden>
-                                        <div class="sk-scan-wrap">
-                                            <div class="sk-scan-header">
-                                                <span class="sk-scan-dot" aria-hidden="true"></span>
-                                                <span class="sk-scan-pill">Analizando comprobante con IA Vision...</span>
+                                <div id="tx-scan-pane" hidden>
+                                    <p style="font-size:0.86rem; color:var(--text-muted); margin-bottom:0.85rem;">
+                                        Sube una captura de Yape, Plin, banco, boleta o PDF. La IA detectará monto, categoría y medio de pago automáticamente.
+                                    </p>
+                                    <div id="drop-zone" class="drop-zone" role="button" tabindex="0" aria-label="Subir captura o PDF para analizar">
+                                        <input type="file" id="receipt-file" accept="image/*,application/pdf,.pdf" hidden>
+                                        <div id="drop-zone-content">
+                                            <i class="fa-solid fa-cloud-arrow-up drop-zone-icon"></i>
+                                            <strong style="display:block; font-size:0.95rem; margin-bottom:0.25rem;">Toca o arrastra tu captura o PDF</strong>
+                                            <span style="font-size:0.8rem; color:var(--text-muted);">Compatible con Yape, Plin, cámara iOS/Android y PDF hasta 20 MB</span>
+                                        </div>
+                                        <div id="drop-zone-loading" hidden>
+                                            <div class="sk-scan-wrap">
+                                                <div class="sk-scan-header">
+                                                    <span class="sk-scan-dot" aria-hidden="true"></span>
+                                                    <span class="sk-scan-pill">Analizando comprobante con IA Vision...</span>
+                                                </div>
+                                                <div class="sk-scan-fields">
+                                                    <div class="sk-bone sk-line" style="height:36px; border-radius:12px;"></div>
+                                                    <div class="sk-bone sk-line" style="height:36px; border-radius:12px;"></div>
+                                                </div>
+                                                <div class="sk-bone sk-line" style="width:68%; height:14px;"></div>
                                             </div>
-                                            <div class="sk-scan-fields">
-                                                <div class="sk-bone sk-line" style="height:36px; border-radius:12px;"></div>
-                                                <div class="sk-bone sk-line" style="height:36px; border-radius:12px;"></div>
-                                            </div>
-                                            <div class="sk-bone sk-line" style="width:68%; height:14px;"></div>
                                         </div>
                                     </div>
                                 </div>
                             </div>
+
+                            <div class="section-card">
+                                <div class="section-card-head">
+                                    <h2><i class="fa-solid fa-list-ul"></i> Historial</h2>
+                                    <div class="btn-row">
+                                        <button type="button" class="btn btn-secondary btn-sm" id="btn-export-csv"><i class="fa-solid fa-file-csv"></i> CSV</button>
+                                        <button type="button" class="btn btn-secondary btn-sm" id="btn-export-xlsx"><i class="fa-solid fa-file-excel"></i> Excel</button>
+                                    </div>
+                                </div>
+
+                                <div class="filters-bar filters-bar-peru">
+                                    <input type="search" class="form-control compact" id="search-q" placeholder="Buscar...">
+                                    <select class="form-control compact" id="filter-tipo" aria-label="Filtrar por tipo">
+                                        <option value="">Todos</option>
+                                        <option value="ingreso">Ingresos</option>
+                                        <option value="egreso">Egresos</option>
+                                    </select>
+                                    <select class="form-control compact" id="filter-cat" aria-label="Filtrar por categoría">
+                                        <option value="">Categorías</option>
+                                        <option value="Comida">Comida</option>
+                                        <option value="Mercado">Mercado</option>
+                                        <option value="Transporte">Transporte</option>
+                                        <option value="Hogar">Hogar</option>
+                                        <option value="Servicios">Servicios</option>
+                                        <option value="Salud">Salud</option>
+                                        <option value="Educación">Educación</option>
+                                        <option value="Salidas">Salidas</option>
+                                        <option value="Compras">Compras</option>
+                                        <option value="Entretenimiento">Entretenimiento</option>
+                                        <option value="Tarjetas">Tarjetas</option>
+                                        <option value="Ahorro">Ahorro</option>
+                                        <option value="Sueldo">Sueldo</option>
+                                        <option value="Extras">Extras</option>
+                                        <option value="Otros">Otros</option>
+                                    </select>
+                                    <select class="form-control compact" id="filter-medio" aria-label="Filtrar por medio de pago">
+                                        <option value="">Medio</option>
+                                        <option value="Yape">Yape</option>
+                                        <option value="Plin">Plin</option>
+                                        <option value="Efectivo">Efectivo</option>
+                                        <option value="Débito">Débito</option>
+                                        <option value="Crédito">Crédito</option>
+                                        <option value="Transferencia">Transferencia</option>
+                                    </select>
+                                    <select class="form-control compact" id="filter-moneda" aria-label="Filtrar por moneda" hidden>
+                                        <option value="">Monedas</option>
+                                        <option value="PEN">PEN</option>
+                                        <option value="USD">USD</option>
+                                        <option value="EUR">EUR</option>
+                                    </select>
+                                    <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-filters" title="Limpiar filtros">
+                                        <i class="fa-solid fa-rotate-left"></i>
+                                    </button>
+                                </div>
+
+                                <div class="items-list" id="transactions-container" data-lenis-prevent></div>
+                            </div>
                         </div>
 
-                        <div class="section-card">
+                        <div class="section-card" style="margin-top: 1rem;">
                             <div class="section-card-head">
-                                <h2><i class="fa-solid fa-list-ul"></i> Historial</h2>
-                                <div class="btn-row">
-                                    <button type="button" class="btn btn-secondary btn-sm" id="btn-export-csv"><i class="fa-solid fa-file-csv"></i> CSV</button>
-                                    <button type="button" class="btn btn-secondary btn-sm" id="btn-export-xlsx"><i class="fa-solid fa-file-excel"></i> Excel</button>
-                                </div>
+                                <h2><i class="fa-solid fa-trash-arrow-up"></i> Papelera de movimientos</h2>
+                                <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-trash">Ver papelera</button>
                             </div>
-
-                            <div class="filters-bar">
-                                <input type="search" class="form-control compact" id="search-q" placeholder="Buscar...">
-                                <select class="form-control compact" id="filter-tipo" aria-label="Filtrar por tipo">
-                                    <option value="">Todos</option>
-                                    <option value="ingreso">Ingresos</option>
-                                    <option value="egreso">Egresos</option>
-                                </select>
-                                <select class="form-control compact" id="filter-cat" aria-label="Filtrar por categoría">
-                                    <option value="">Categorías</option>
-                                    <option value="Comida">Comida</option>
-                                    <option value="Transporte">Transporte</option>
-                                    <option value="Hogar">Hogar</option>
-                                    <option value="Entretenimiento">Entretenimiento</option>
-                                    <option value="Sueldo">Sueldo</option>
-                                    <option value="Otros">Otros</option>
-                                </select>
-                                <select class="form-control compact" id="filter-moneda" aria-label="Filtrar por moneda">
-                                    <option value="">Monedas</option>
-                                    <option value="PEN">PEN</option>
-                                    <option value="USD">USD</option>
-                                    <option value="EUR">EUR</option>
-                                </select>
-                                <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-filters" title="Limpiar filtros">
-                                    <i class="fa-solid fa-rotate-left"></i>
-                                </button>
-                            </div>
-
-                            <div class="items-list" id="transactions-container" data-lenis-prevent></div>
+                            <div class="items-list" id="deleted-container" data-lenis-prevent hidden></div>
                         </div>
                     </div>
 
-                    <div class="section-card" style="margin-top: 1rem;">
-                        <div class="section-card-head">
-                            <h2><i class="fa-solid fa-trash-arrow-up"></i> Papelera de movimientos</h2>
-                            <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-trash">Ver papelera</button>
-                        </div>
-                        <div class="items-list" id="deleted-container" data-lenis-prevent hidden></div>
-                    </div>
-                </section>
-
-                <!-- SECCIÓN 3: DEUDAS Y RECORDATORIOS -->
-                <section id="sec-debts" class="app-section">
-                    <div class="main-grid">
-                        <div class="section-card">
-                            <div class="section-card-head">
-                                <h2><i class="fa-solid fa-handshake"></i> Deudas pendientes</h2>
-                            </div>
-                            <form id="debt-form">
-                                <div class="form-group">
-                                    <div class="segmented-control" id="debt-type-seg" role="group" aria-label="Tipo de deuda">
-                                        <button type="button" class="seg-btn active" data-value="me_deben">Me deben</button>
-                                        <button type="button" class="seg-btn" data-value="debo">Yo debo</button>
-                                    </div>
-                                    <input type="hidden" id="debt-tipo" value="me_deben">
+                    <!-- Sub-pestaña Presupuestos / Topes -->
+                    <div id="tx-budgets-pane" hidden>
+                        <div class="main-grid">
+                            <div class="section-card">
+                                <div class="section-card-head">
+                                    <h2><i class="fa-solid fa-shield-halved"></i> Definir tope de gasto</h2>
                                 </div>
-                                <div class="form-grid-2">
+                                <form id="budget-form">
                                     <div class="form-group">
-                                        <label for="debt-persona">Persona</label>
-                                        <input type="text" class="form-control" id="debt-persona" maxlength="120" placeholder="Nombre" required>
-                                    </div>
-                                    <div class="form-group">
-                                        <label for="debt-monto">Monto (S/)</label>
-                                        <input type="number" step="0.01" min="0.01" inputmode="decimal" class="form-control" id="debt-monto" placeholder="0.00" required>
-                                    </div>
-                                </div>
-                                <div class="form-group">
-                                    <label for="debt-desc">Detalle</label>
-                                    <input type="text" class="form-control" id="debt-desc" maxlength="500" placeholder="Motivo opcional">
-                                </div>
-                                <button type="submit" class="btn">
-                                    <i class="fa-solid fa-plus"></i> Registrar deuda
-                                </button>
-                            </form>
-
-                            <div class="divider-top">
-                                <div class="items-list" id="debts-container" data-lenis-prevent style="max-height: 300px;"></div>
-                            </div>
-                        </div>
-
-                        <div class="section-card">
-                            <div class="section-card-head">
-                                <h2><i class="fa-solid fa-bell"></i> Recordatorios</h2>
-                            </div>
-                            <form id="reminder-form">
-                                <div class="form-grid-2">
-                                    <div class="form-group">
-                                        <label for="rem-titulo">Título</label>
-                                        <input type="text" class="form-control" id="rem-titulo" maxlength="160" placeholder="Ej: Pagar luz" required>
-                                    </div>
-                                    <div class="form-group">
-                                        <label for="rem-fecha">Fecha</label>
-                                        <input type="date" class="form-control" id="rem-fecha" required>
-                                    </div>
-                                </div>
-                                <div class="form-group">
-                                    <label for="rem-desc">Notas</label>
-                                    <input type="text" class="form-control" id="rem-desc" maxlength="500" placeholder="Detalle adicional">
-                                </div>
-                                <button type="submit" class="btn">
-                                    <i class="fa-solid fa-calendar-plus"></i> Guardar recordatorio
-                                </button>
-                            </form>
-
-                            <div class="divider-top">
-                                <div class="items-list" id="reminders-container" data-lenis-prevent style="max-height: 300px;"></div>
-                            </div>
-                        </div>
-                    </div>
-                </section>
-
-                <!-- SECCIÓN 4: SUSCRIPCIONES -->
-                <section id="sec-subscriptions" class="app-section">
-                    <div class="cards-grid cards-grid-4">
-                        <article class="summary-card">
-                            <div class="summary-card-head">
-                                <span class="summary-label">Activas</span>
-                                <span class="summary-badge violet"><i class="fa-solid fa-arrows-rotate"></i></span>
-                            </div>
-                            <div class="amount tabular" id="subscriptions-active-count">0</div>
-                            <span class="summary-sub">Planes vigentes</span>
-                        </article>
-                        <article class="summary-card">
-                            <div class="summary-card-head">
-                                <span class="summary-label">Mensual Est.</span>
-                                <span class="summary-badge cyan"><i class="fa-solid fa-calendar-day"></i></span>
-                            </div>
-                            <div class="amount tabular" id="subscriptions-monthly-total">—</div>
-                            <span class="summary-sub">Prorrateo mensual</span>
-                        </article>
-                        <article class="summary-card">
-                            <div class="summary-card-head">
-                                <span class="summary-label">Proyección Anual</span>
-                                <span class="summary-badge amber"><i class="fa-solid fa-chart-line"></i></span>
-                            </div>
-                            <div class="amount tabular" id="subscriptions-annual-total">—</div>
-                            <span class="summary-sub">Estimación 12 meses</span>
-                        </article>
-                        <article class="summary-card">
-                            <div class="summary-card-head">
-                                <span class="summary-label">Próx. 7d / 30d</span>
-                                <span class="summary-badge green"><i class="fa-solid fa-bell"></i></span>
-                            </div>
-                            <div class="amount tabular" id="subscriptions-upcoming-count">0 / 0</div>
-                            <span class="summary-sub">Cobros cercanos</span>
-                        </article>
-                    </div>
-
-                    <div class="main-grid">
-                        <div class="section-card">
-                            <div class="section-card-head">
-                                <h2><i class="fa-solid fa-circle-plus"></i> <span id="subscription-form-title">Agregar suscripción</span></h2>
-                            </div>
-                            <form id="subscription-form">
-                                <input type="hidden" id="subscription-id">
-                                <div class="form-grid-2">
-                                    <div class="form-group">
-                                        <label for="subscription-service">Servicio</label>
-                                        <input type="text" class="form-control" id="subscription-service" maxlength="80" placeholder="Ej: Netflix, Spotify" required>
-                                    </div>
-                                    <div class="form-group">
-                                        <label for="subscription-plan">Plan (opcional)</label>
-                                        <input type="text" class="form-control" id="subscription-plan" maxlength="80" placeholder="Ej: Familiar">
-                                    </div>
-                                </div>
-
-                                <div class="form-grid-2">
-                                    <div class="form-group">
-                                        <label for="subscription-amount">Importe</label>
-                                        <input type="number" step="0.01" min="0.01" inputmode="decimal" class="form-control" id="subscription-amount" placeholder="0.00" required>
-                                    </div>
-                                    <div class="form-group">
-                                        <label for="subscription-currency">Moneda</label>
-                                        <select class="form-control" id="subscription-currency" required>
-                                            <option value="PEN" selected>PEN (S/)</option>
-                                            <option value="USD">USD ($)</option>
-                                            <option value="EUR">EUR (€)</option>
+                                        <label for="budget-cat">Categoría</label>
+                                        <select class="form-control" id="budget-cat" required>
+                                            <option value="Comida">Comida / Menú</option>
+                                            <option value="Mercado">Mercado / Bodega</option>
+                                            <option value="Transporte">Transporte / Pasajes</option>
+                                            <option value="Salidas">Salidas y Amigos</option>
+                                            <option value="Compras">Compras / Ropa</option>
+                                            <option value="Entretenimiento">Entretenimiento</option>
+                                            <option value="Servicios">Servicios / Recibos</option>
+                                            <option value="Hogar">Hogar</option>
+                                            <option value="Salud">Salud / Farmacia</option>
+                                            <option value="Otros">Otros</option>
                                         </select>
                                     </div>
-                                </div>
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="budget-limit">Tope máximo (S/)</label>
+                                            <input type="number" step="1" min="1" inputmode="decimal" class="form-control" id="budget-limit" placeholder="Ej: 400" required>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="budget-period">Periodo</label>
+                                            <select class="form-control" id="budget-period">
+                                                <option value="mensual" selected>Mensual</option>
+                                                <option value="quincenal">Quincenal</option>
+                                                <option value="semanal">Semanal (Yape/Plin)</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <button type="submit" class="btn">
+                                        <i class="fa-solid fa-check"></i> Guardar tope
+                                    </button>
+                                    <p class="helper-note">Te avisaremos al instante en la web y en @MistikitoBot cuando cruces el 80% y el 100%.</p>
+                                </form>
+                            </div>
 
-                                <div class="form-group">
-                                    <label for="subscription-frequency">Frecuencia</label>
-                                    <select class="form-control" id="subscription-frequency" required>
-                                        <option value="week:1">Cada semana</option>
-                                        <option value="month:1" selected>Cada mes</option>
-                                        <option value="month:3">Cada 3 meses</option>
-                                        <option value="year:1">Cada año</option>
-                                    </select>
+                            <div class="section-card">
+                                <div class="section-card-head">
+                                    <h2><i class="fa-solid fa-gauge-high"></i> Mis presupuestos activos</h2>
                                 </div>
+                                <div class="items-list" id="budgets-container" data-lenis-prevent></div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
 
+                <!-- SECCIÓN 3: DEUDAS, CHANCHITA Y RECORDATORIOS -->
+                <section id="sec-debts" class="app-section">
+                    <div class="section-toolbar">
+                        <div class="segmented-control" id="debts-subtab-seg" role="group" aria-label="Subsección deudas">
+                            <button type="button" class="seg-btn active" data-mode="debts"><i class="fa-solid fa-handshake"></i> Deudas</button>
+                            <button type="button" class="seg-btn" data-mode="chanchita"><i class="fa-solid fa-users"></i> Chanchita</button>
+                            <button type="button" class="seg-btn" data-mode="reminders"><i class="fa-solid fa-bell"></i> Recordatorios</button>
+                        </div>
+                    </div>
+
+                    <div id="debts-main-pane">
+                        <div class="section-card" id="friends-net-card" style="margin-bottom:1rem;" hidden>
+                            <div class="section-card-head">
+                                <h2><i class="fa-solid fa-user-group"></i> Balance neto por amigo</h2>
+                            </div>
+                            <div class="payment-chips-wrap" id="friends-net-container"></div>
+                        </div>
+
+                        <div class="main-grid">
+                            <div class="section-card">
+                                <div class="section-card-head">
+                                    <h2><i class="fa-solid fa-circle-plus"></i> Registrar deuda</h2>
+                                </div>
+                                <form id="debt-form">
+                                    <div class="form-group">
+                                        <div class="segmented-control" id="debt-type-seg" role="group" aria-label="Tipo de deuda">
+                                            <button type="button" class="seg-btn active" data-value="me_deben">Me deben</button>
+                                            <button type="button" class="seg-btn" data-value="debo">Yo debo</button>
+                                        </div>
+                                        <input type="hidden" id="debt-tipo" value="me_deben">
+                                    </div>
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="debt-persona">Persona</label>
+                                            <input type="text" class="form-control" id="debt-persona" maxlength="120" placeholder="Ej: Carlos, Prima Ana" required>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="debt-monto">Monto</label>
+                                            <input type="number" step="0.01" min="0.01" inputmode="decimal" class="form-control" id="debt-monto" placeholder="0.00" required>
+                                        </div>
+                                    </div>
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="debt-moneda">Moneda</label>
+                                            <select class="form-control" id="debt-moneda">
+                                                <option value="PEN" selected>PEN (S/)</option>
+                                                <option value="USD">USD ($)</option>
+                                            </select>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="debt-fecha-limite">Fecha compromiso (opc.)</label>
+                                            <input type="date" class="form-control" id="debt-fecha-limite">
+                                        </div>
+                                    </div>
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="debt-desc">Motivo</label>
+                                            <input type="text" class="form-control" id="debt-desc" maxlength="500" placeholder="Ej: Almuerzo, pasaje, préstamo">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="debt-telefono">WhatsApp (opc.)</label>
+                                            <input type="tel" class="form-control" id="debt-telefono" maxlength="20" placeholder="987654321">
+                                        </div>
+                                    </div>
+                                    <button type="submit" class="btn">
+                                        <i class="fa-solid fa-plus"></i> Registrar deuda
+                                    </button>
+                                </form>
+                            </div>
+
+                            <div class="section-card">
+                                <div class="section-card-head">
+                                    <h2><i class="fa-solid fa-handshake"></i> Deudas pendientes</h2>
+                                </div>
+                                <div class="items-list" id="debts-container" data-lenis-prevent style="max-height: 480px;"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Sub-pestaña Chanchita (Dividir gastos con amigos) -->
+                    <div id="debts-chanchita-pane" hidden>
+                        <div class="section-card">
+                            <div class="section-card-head">
+                                <h2><i class="fa-solid fa-pizza-slice"></i> Calculadora de Chanchita (Dividir cuenta)</h2>
+                            </div>
+                            <p style="font-size:0.86rem; color:var(--text-muted); margin-bottom:1rem;">
+                                ¿Pagaste la pollería, pichanga, cumpleaños o chelas con tu Yape o tarjeta? Registra tu parte real como gasto y crea automáticamente las cuentas por cobrar de tus amigos.
+                            </p>
+                            <form id="chanchita-form">
                                 <div class="form-grid-2">
                                     <div class="form-group">
-                                        <label for="subscription-start-date">Inicio</label>
-                                        <input type="date" class="form-control" id="subscription-start-date" required>
+                                        <label for="ch-concepto">Concepto</label>
+                                        <input type="text" class="form-control" id="ch-concepto" placeholder="Ej: Pollería Pardos, Pichanga viernes" required>
                                     </div>
                                     <div class="form-group">
-                                        <label for="subscription-next-due">Próximo cobro</label>
-                                        <input type="date" class="form-control" id="subscription-next-due" required>
+                                        <label for="ch-total">Monto total pagado (S/)</label>
+                                        <input type="number" step="0.01" min="0.01" inputmode="decimal" class="form-control" id="ch-total" placeholder="180.00" required>
                                     </div>
                                 </div>
-
                                 <div class="form-grid-2">
                                     <div class="form-group">
-                                        <label for="subscription-category">Categoría del egreso</label>
-                                        <select class="form-control" id="subscription-category" required>
-                                            <option value="Entretenimiento" selected>Entretenimiento</option>
-                                            <option value="Hogar">Hogar</option>
+                                        <label for="ch-medio">Pagaste con</label>
+                                        <select class="form-control" id="ch-medio">
+                                            <option value="Yape" selected>Yape</option>
+                                            <option value="Plin">Plin</option>
+                                            <option value="Crédito">Tarjeta Crédito</option>
+                                            <option value="Débito">Tarjeta Débito</option>
+                                            <option value="Efectivo">Efectivo</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="ch-categoria">Categoría de tu parte</label>
+                                        <select class="form-control" id="ch-categoria">
+                                            <option value="Salidas" selected>Salidas y Amigos</option>
                                             <option value="Comida">Comida</option>
+                                            <option value="Entretenimiento">Entretenimiento</option>
                                             <option value="Transporte">Transporte</option>
                                             <option value="Otros">Otros</option>
                                         </select>
                                     </div>
-                                    <div class="form-group">
-                                        <label for="subscription-reminder-days">Avisar antes (días)</label>
-                                        <input type="number" min="0" max="30" inputmode="numeric" class="form-control" id="subscription-reminder-days" value="3" required>
-                                    </div>
+                                </div>
+
+                                <div class="btn-row" style="margin-bottom:0.85rem;">
+                                    <label class="checkbox-row" for="ch-incluye-yo" style="margin:0;">
+                                        <input type="checkbox" id="ch-incluye-yo" checked>
+                                        <span>Yo también participo en la división</span>
+                                    </label>
+                                    <label class="checkbox-row" for="ch-reg-gasto" style="margin:0;">
+                                        <input type="checkbox" id="ch-reg-gasto" checked>
+                                        <span>Registrar mi parte en Movimientos</span>
+                                    </label>
                                 </div>
 
                                 <div class="form-group">
-                                    <label for="subscription-notes">Notas (opcional)</label>
-                                    <textarea class="form-control" id="subscription-notes" maxlength="500" rows="2" placeholder="Detalles que quieras recordar"></textarea>
+                                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
+                                        <label style="margin:0;">Amigos que te deben</label>
+                                        <button type="button" class="btn btn-secondary btn-sm" id="btn-ch-add-friend"><i class="fa-solid fa-user-plus"></i> Agregar amigo</button>
+                                    </div>
+                                    <div id="ch-friends-list" class="ch-friends-list"></div>
+                                    <p class="helper-note">Deja el monto de cada amigo en blanco para dividir en partes iguales automáticamente.</p>
                                 </div>
 
-                                <div class="btn-row">
-                                    <button type="submit" id="subscription-submit" class="btn btn-grow">
-                                        <i class="fa-solid fa-plus"></i> <span>Guardar</span>
-                                    </button>
-                                    <button type="button" id="subscription-cancel-edit" class="btn btn-secondary btn-shrink" hidden>
-                                        Cancelar
-                                    </button>
+                                <div class="chanchita-preview-box" id="ch-preview-box">
+                                    Ingresa el monto total y tus amigos para ver el cálculo en vivo.
                                 </div>
-                                <p class="helper-note">El bot solo te recuerda los cobros. Nunca realiza cargos automáticos.</p>
+
+                                <button type="submit" class="btn" id="btn-ch-submit">
+                                    <i class="fa-solid fa-check-double"></i> Guardar Chanchita y crear cobros
+                                </button>
                             </form>
-                        </div>
-
-                        <div class="section-card">
-                            <div class="section-card-head">
-                                <h2><i class="fa-solid fa-list-check"></i> Mis suscripciones</h2>
-                                <select id="subscription-status-filter" class="form-control compact" style="width:auto;" aria-label="Filtrar estado">
-                                    <option value="active">Activas</option>
-                                    <option value="all">Todas</option>
-                                    <option value="paused">Pausadas</option>
-                                    <option value="cancelled">Canceladas</option>
-                                </select>
-                            </div>
-                            <div class="items-list" id="subscriptions-container" data-lenis-prevent style="max-height: 660px;"></div>
                         </div>
                     </div>
 
-                    <div class="section-card" style="margin-top: 1rem;">
-                        <div class="section-card-head">
-                            <h2><i class="fa-solid fa-clock-rotate-left"></i> Historial de renovaciones</h2>
+                    <!-- Sub-pestaña Recordatorios -->
+                    <div id="debts-reminders-pane" hidden>
+                        <div class="main-grid">
+                            <div class="section-card">
+                                <div class="section-card-head">
+                                    <h2><i class="fa-solid fa-bell"></i> Nuevo recordatorio</h2>
+                                </div>
+                                <form id="reminder-form">
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="rem-titulo">Título</label>
+                                            <input type="text" class="form-control" id="rem-titulo" maxlength="160" placeholder="Ej: Pagar Luz del Sur, renovar SOAT" required>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="rem-fecha">Fecha</label>
+                                            <input type="date" class="form-control" id="rem-fecha" required>
+                                        </div>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="rem-desc">Notas</label>
+                                        <input type="text" class="form-control" id="rem-desc" maxlength="500" placeholder="Detalle adicional">
+                                    </div>
+                                    <button type="submit" class="btn">
+                                        <i class="fa-solid fa-calendar-plus"></i> Guardar recordatorio
+                                    </button>
+                                </form>
+                            </div>
+
+                            <div class="section-card">
+                                <div class="section-card-head">
+                                    <h2><i class="fa-solid fa-calendar-check"></i> Recordatorios activos</h2>
+                                </div>
+                                <div class="items-list" id="reminders-container" data-lenis-prevent style="max-height: 420px;"></div>
+                            </div>
                         </div>
-                        <p id="subscription-payment-history-hint" class="helper-note" style="margin-top:0; margin-bottom:0.75rem;">
-                            Selecciona «Historial» en una suscripción para ver sus pagos registrados.
-                        </p>
-                        <div class="items-list" id="subscription-payments-container" data-lenis-prevent></div>
+                    </div>
+                </section>
+
+                <!-- SECCIÓN 4: FIJOS, METAS/JUNTAS Y TARJETAS -->
+                <section id="sec-subscriptions" class="app-section">
+                    <div class="section-toolbar">
+                        <div class="segmented-control segmented-scroll" id="fijos-subtab-seg" role="group" aria-label="Subsección fijos y metas">
+                            <button type="button" class="seg-btn active" data-mode="subs"><i class="fa-solid fa-arrows-rotate"></i> Recibos y Suscr.</button>
+                            <button type="button" class="seg-btn" data-mode="goals"><i class="fa-solid fa-piggy-bank"></i> Metas y Juntas</button>
+                            <button type="button" class="seg-btn" data-mode="cards"><i class="fa-solid fa-credit-card"></i> Tarjetas y Cuotas</button>
+                        </div>
+                    </div>
+
+                    <!-- Sub-pestaña 4A: Suscripciones y Recibos Peruanos -->
+                    <div id="fijos-subs-pane">
+                        <div class="cards-grid cards-grid-4">
+                            <article class="summary-card">
+                                <div class="summary-card-head">
+                                    <span class="summary-label">Activas</span>
+                                    <span class="summary-badge violet"><i class="fa-solid fa-arrows-rotate"></i></span>
+                                </div>
+                                <div class="amount tabular" id="subscriptions-active-count">0</div>
+                                <span class="summary-sub">Planes y recibos</span>
+                            </article>
+                            <article class="summary-card">
+                                <div class="summary-card-head">
+                                    <span class="summary-label">Mensual Est.</span>
+                                    <span class="summary-badge cyan"><i class="fa-solid fa-calendar-day"></i></span>
+                                </div>
+                                <div class="amount tabular" id="subscriptions-monthly-total">—</div>
+                                <span class="summary-sub">Prorrateo mensual</span>
+                            </article>
+                            <article class="summary-card">
+                                <div class="summary-card-head">
+                                    <span class="summary-label">Proyección Anual</span>
+                                    <span class="summary-badge amber"><i class="fa-solid fa-chart-line"></i></span>
+                                </div>
+                                <div class="amount tabular" id="subscriptions-annual-total">—</div>
+                                <span class="summary-sub">Estimación 12 meses</span>
+                            </article>
+                            <article class="summary-card">
+                                <div class="summary-card-head">
+                                    <span class="summary-label">Próx. 7d / 30d</span>
+                                    <span class="summary-badge green"><i class="fa-solid fa-bell"></i></span>
+                                </div>
+                                <div class="amount tabular" id="subscriptions-upcoming-count">0 / 0</div>
+                                <span class="summary-sub">Cobros cercanos</span>
+                            </article>
+                        </div>
+
+                        <div class="main-grid">
+                            <div class="section-card">
+                                <div class="section-card-head">
+                                    <h2><i class="fa-solid fa-circle-plus"></i> <span id="subscription-form-title">Agregar recibo o suscripción</span></h2>
+                                </div>
+
+                                <div class="quick-presets-bar" id="sub-peru-templates" aria-label="Plantillas peruanas">
+                                    <button type="button" class="preset-chip" data-subtpl="luz">⚡ Luz del Sur/Pluz</button>
+                                    <button type="button" class="preset-chip" data-subtpl="agua">💧 Sedapal</button>
+                                    <button type="button" class="preset-chip" data-subtpl="gas">🔥 Cálidda</button>
+                                    <button type="button" class="preset-chip" data-subtpl="internet">📶 Internet Hogar</button>
+                                    <button type="button" class="preset-chip" data-subtpl="celular">📱 Plan Celular</button>
+                                    <button type="button" class="preset-chip" data-subtpl="alquiler">🏠 Alquiler</button>
+                                    <button type="button" class="preset-chip" data-subtpl="netflix">🎬 Netflix</button>
+                                    <button type="button" class="preset-chip" data-subtpl="spotify">🎵 Spotify</button>
+                                </div>
+
+                                <form id="subscription-form">
+                                    <input type="hidden" id="subscription-id">
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="subscription-service">Servicio / Recibo</label>
+                                            <input type="text" class="form-control" id="subscription-service" maxlength="80" placeholder="Ej: Luz del Sur, Win, Netflix" required>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="subscription-plan">Plan / Suministro (opc.)</label>
+                                            <input type="text" class="form-control" id="subscription-plan" maxlength="80" placeholder="Ej: Fibra 300 Mbps">
+                                        </div>
+                                    </div>
+
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="subscription-amount">Importe</label>
+                                            <input type="number" step="0.01" min="0.01" inputmode="decimal" class="form-control" id="subscription-amount" placeholder="0.00" required>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="subscription-currency">Moneda</label>
+                                            <select class="form-control" id="subscription-currency" required>
+                                                <option value="PEN" selected>PEN (S/)</option>
+                                                <option value="USD">USD ($)</option>
+                                                <option value="EUR">EUR (€)</option>
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    <div class="form-group">
+                                        <label for="subscription-frequency">Frecuencia</label>
+                                        <select class="form-control" id="subscription-frequency" required>
+                                            <option value="week:1">Cada semana</option>
+                                            <option value="month:1" selected>Cada mes</option>
+                                            <option value="month:3">Cada 3 meses</option>
+                                            <option value="year:1">Cada año</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="subscription-start-date">Inicio</label>
+                                            <input type="date" class="form-control" id="subscription-start-date" required>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="subscription-next-due">Próximo vencimiento</label>
+                                            <input type="date" class="form-control" id="subscription-next-due" required>
+                                        </div>
+                                    </div>
+
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="subscription-category">Categoría del egreso</label>
+                                            <select class="form-control" id="subscription-category" required>
+                                                <option value="Servicios">Servicios / Recibos</option>
+                                                <option value="Entretenimiento" selected>Entretenimiento</option>
+                                                <option value="Hogar">Hogar / Alquiler</option>
+                                                <option value="Educación">Educación</option>
+                                                <option value="Salud">Salud</option>
+                                                <option value="Comida">Comida</option>
+                                                <option value="Transporte">Transporte</option>
+                                                <option value="Otros">Otros</option>
+                                            </select>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="subscription-reminder-days">Avisar antes (días)</label>
+                                            <input type="number" min="0" max="30" inputmode="numeric" class="form-control" id="subscription-reminder-days" value="3" required>
+                                        </div>
+                                    </div>
+
+                                    <div class="form-group">
+                                        <label for="subscription-notes">Notas (opcional)</label>
+                                        <textarea class="form-control" id="subscription-notes" maxlength="500" rows="2" placeholder="Código de suministro o detalles"></textarea>
+                                    </div>
+
+                                    <div class="btn-row">
+                                        <button type="submit" id="subscription-submit" class="btn btn-grow">
+                                            <i class="fa-solid fa-plus"></i> <span>Guardar</span>
+                                        </button>
+                                        <button type="button" id="subscription-cancel-edit" class="btn btn-secondary btn-shrink" hidden>
+                                            Cancelar
+                                        </button>
+                                    </div>
+                                    <p class="helper-note">El bot solo te recuerda los vencimientos. Nunca realiza cargos automáticos.</p>
+                                </form>
+                            </div>
+
+                            <div class="section-card">
+                                <div class="section-card-head">
+                                    <h2><i class="fa-solid fa-list-check"></i> Mis recibos y suscripciones</h2>
+                                    <select id="subscription-status-filter" class="form-control compact" style="width:auto;" aria-label="Filtrar estado">
+                                        <option value="active">Activas</option>
+                                        <option value="all">Todas</option>
+                                        <option value="paused">Pausadas</option>
+                                        <option value="cancelled">Canceladas</option>
+                                    </select>
+                                </div>
+                                <div class="items-list" id="subscriptions-container" data-lenis-prevent style="max-height: 660px;"></div>
+                            </div>
+                        </div>
+
+                        <div class="section-card" style="margin-top: 1rem;">
+                            <div class="section-card-head">
+                                <h2><i class="fa-solid fa-clock-rotate-left"></i> Historial de renovaciones</h2>
+                            </div>
+                            <p id="subscription-payment-history-hint" class="helper-note" style="margin-top:0; margin-bottom:0.75rem;">
+                                Selecciona «Historial» en un servicio para ver sus pagos registrados.
+                            </p>
+                            <div class="items-list" id="subscription-payments-container" data-lenis-prevent></div>
+                        </div>
+                    </div>
+
+                    <!-- Sub-pestaña 4B: Metas de Ahorro y Juntas (Panderos) -->
+                    <div id="fijos-goals-pane" hidden>
+                        <div class="main-grid">
+                            <div class="section-card">
+                                <div class="section-card-head">
+                                    <h2><i class="fa-solid fa-piggy-bank"></i> Nueva Meta o Junta</h2>
+                                </div>
+                                <form id="goal-form">
+                                    <div class="form-group">
+                                        <div class="segmented-control" id="goal-kind-seg">
+                                            <button type="button" class="seg-btn active" data-value="meta">🎯 Meta de Ahorro</button>
+                                            <button type="button" class="seg-btn" data-value="junta">🤝 Junta / Pandero</button>
+                                        </div>
+                                        <input type="hidden" id="goal-kind" value="meta">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="goal-nombre">Nombre</label>
+                                        <input type="text" class="form-control" id="goal-nombre" placeholder="Ej: Fondo de emergencia, Viaje Cusco, Junta oficina" required>
+                                    </div>
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="goal-objetivo">Meta / Pozo total</label>
+                                            <input type="number" step="0.01" min="1" inputmode="decimal" class="form-control" id="goal-objetivo" placeholder="2000.00" required>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="goal-actual">Ya ahorrado / aportado</label>
+                                            <input type="number" step="0.01" min="0" inputmode="decimal" class="form-control" id="goal-actual" value="0">
+                                        </div>
+                                    </div>
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="goal-cuota">Cuota sugerida (opc.)</label>
+                                            <input type="number" step="0.01" min="0" inputmode="decimal" class="form-control" id="goal-cuota" placeholder="200.00">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="goal-frecuencia">Frecuencia</label>
+                                            <select class="form-control" id="goal-frecuencia">
+                                                <option value="mensual" selected>Mensual</option>
+                                                <option value="quincenal">Quincenal</option>
+                                                <option value="semanal">Semanal</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div class="form-grid-2" id="goal-junta-fields" hidden>
+                                        <div class="form-group">
+                                            <label for="goal-turno">Tu turno de cobro (#)</label>
+                                            <input type="number" min="1" max="50" class="form-control" id="goal-turno" placeholder="Ej: 4">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="goal-participantes">Total participantes</label>
+                                            <input type="number" min="2" max="50" class="form-control" id="goal-participantes" placeholder="Ej: 10">
+                                        </div>
+                                    </div>
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="goal-proxima">Próximo aporte (para aviso)</label>
+                                            <input type="date" class="form-control" id="goal-proxima">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="goal-moneda">Moneda</label>
+                                            <select class="form-control" id="goal-moneda">
+                                                <option value="PEN" selected>PEN (S/)</option>
+                                                <option value="USD">USD ($)</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <button type="submit" class="btn">
+                                        <i class="fa-solid fa-plus"></i> Guardar meta / junta
+                                    </button>
+                                </form>
+
+                                <div class="divider-top">
+                                    <div style="font-size:0.86rem; font-weight:600; margin-bottom:0.55rem;"><i class="fa-solid fa-gift" style="color:var(--ios-amber);"></i> Simulador Grati / CTS (Julio · Diciembre)</div>
+                                    <div class="btn-row">
+                                        <input type="number" step="10" min="10" inputmode="decimal" class="form-control compact" id="grati-input" placeholder="Monto de tu Grati o CTS (S/)" style="flex:2;">
+                                        <button type="button" class="btn btn-secondary btn-sm" id="btn-calc-grati">Calcular plan</button>
+                                    </div>
+                                    <div id="grati-result-box" class="helper-note" style="margin-top:0.6rem;"></div>
+                                </div>
+                            </div>
+
+                            <div class="section-card">
+                                <div class="section-card-head">
+                                    <h2><i class="fa-solid fa-bullseye"></i> Mis metas y juntas activas</h2>
+                                </div>
+                                <div class="items-list" id="goals-container" data-lenis-prevent style="max-height: 560px;"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Sub-pestaña 4C: Tarjetas de Crédito y Cuotas -->
+                    <div id="fijos-cards-pane" hidden>
+                        <div class="cards-grid" style="margin-bottom:1rem;">
+                            <article class="summary-card">
+                                <div class="summary-card-head">
+                                    <span class="summary-label">Cuotas / Mes (S/)</span>
+                                    <span class="summary-badge violet"><i class="fa-solid fa-credit-card"></i></span>
+                                </div>
+                                <div class="amount tabular" id="cards-monthly-pen">S/ 0.00</div>
+                                <span class="summary-sub">Comprometido en soles</span>
+                            </article>
+                            <article class="summary-card">
+                                <div class="summary-card-head">
+                                    <span class="summary-label">Cuotas / Mes ($)</span>
+                                    <span class="summary-badge cyan"><i class="fa-solid fa-dollar-sign"></i></span>
+                                </div>
+                                <div class="amount tabular" id="cards-monthly-usd">$ 0.00</div>
+                                <span class="summary-sub">Comprometido en dólares</span>
+                            </article>
+                            <article class="summary-card">
+                                <div class="summary-card-head">
+                                    <span class="summary-label">Saldo Total Cuotas</span>
+                                    <span class="summary-badge red"><i class="fa-solid fa-layer-group"></i></span>
+                                </div>
+                                <div class="amount tabular" id="cards-pending-total">S/ 0.00</div>
+                                <span class="summary-sub">Por pagar en cuotas activas</span>
+                            </article>
+                        </div>
+
+                        <div class="main-grid">
+                            <div class="section-card">
+                                <div class="section-card-head">
+                                    <h2><i class="fa-solid fa-credit-card"></i> Agregar tarjeta (solo fechas)</h2>
+                                </div>
+                                <form id="card-form">
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="card-nombre">Alias de tarjeta</label>
+                                            <input type="text" class="form-control" id="card-nombre" placeholder="Ej: Visa Clásica, CMR" required>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="card-banco">Banco / Entidad</label>
+                                            <input type="text" class="form-control" id="card-banco" list="pe-banks" placeholder="BCP, Interbank, BBVA...">
+                                            <datalist id="pe-banks">
+                                                <option value="BCP">
+                                                <option value="Interbank">
+                                                <option value="BBVA">
+                                                <option value="Scotiabank">
+                                                <option value="Banco Falabella (CMR)">
+                                                <option value="Banco Ripley">
+                                                <option value="Financiera Oh!">
+                                                <option value="BanBif">
+                                            </datalist>
+                                        </div>
+                                    </div>
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="card-cierre">Día de cierre (1–31)</label>
+                                            <input type="number" min="1" max="31" class="form-control" id="card-cierre" placeholder="Ej: 15" required>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="card-pago">Día límite de pago (1–31)</label>
+                                            <input type="number" min="1" max="31" class="form-control" id="card-pago" placeholder="Ej: 5" required>
+                                        </div>
+                                    </div>
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="card-linea">Línea de crédito (opc.)</label>
+                                            <input type="number" step="50" min="0" class="form-control" id="card-linea" placeholder="Ej: 4000">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="card-moneda">Moneda principal</label>
+                                            <select class="form-control" id="card-moneda">
+                                                <option value="PEN" selected>PEN (S/)</option>
+                                                <option value="USD">USD ($)</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <button type="submit" class="btn">
+                                        <i class="fa-solid fa-plus"></i> Guardar tarjeta
+                                    </button>
+                                    <p class="helper-note">Nunca pedimos números de tarjeta ni CVV. @MistikitoBot te avisará 3 días antes del pago.</p>
+                                </form>
+                            </div>
+
+                            <div class="section-card">
+                                <div class="section-card-head">
+                                    <h2><i class="fa-solid fa-calendar-days"></i> Mis tarjetas y compras en cuotas</h2>
+                                </div>
+                                <div class="items-list" id="cards-container" data-lenis-prevent style="max-height: 580px;"></div>
+                            </div>
+                        </div>
                     </div>
                 </section>
 
@@ -624,7 +1111,7 @@
                                 <div class="quota-track" aria-hidden="true">
                                     <div class="quota-fill" id="ai-quota-bar-fill" style="width: 0%;"></div>
                                 </div>
-                                <p class="helper-note">Los registros manuales (ingresos, egresos, deudas y suscripciones) son ilimitados.</p>
+                                <p class="helper-note">Los registros manuales, chanchitas, topes, metas, juntas, tarjetas y comandos rápidos del bot son ilimitados.</p>
                             </div>
 
                             <div class="divider-top">
@@ -645,7 +1132,7 @@
 
                             <div id="tg-unlinked-pane">
                                 <p style="font-size:0.88rem; color:var(--text-muted); margin-bottom:0.9rem;">
-                                    Conecta tu cuenta privada con <strong>@MistikitoBot</strong> para registrar gastos por voz, texto o capturas de pago.
+                                    Conecta tu cuenta privada con <strong>@MistikitoBot</strong> para registrar gastos por voz, texto o capturas de Yape/Plin/PDF.
                                 </p>
                                 <button type="button" id="btn-tg-gen-code" class="btn" style="margin-bottom:0.9rem;">
                                     <i class="fa-solid fa-link"></i> Generar código de vinculación
@@ -665,7 +1152,8 @@
                             <div id="tg-linked-pane" hidden>
                                 <div class="info-list" style="margin-bottom:0.9rem;">
                                     <div id="tg-linked-desc"><strong>Conectado:</strong> todo lo que envíes a <strong>@MistikitoBot</strong> se guarda en tu cuenta privada.</div>
-                                    <div><strong>Comandos disponibles:</strong> <code>/balance</code>, <code>/cuota</code>, <code>/desvincular</code></div>
+                                    <div><strong>Comandos instantáneos (0 cuota IA):</strong> <code>/menu</code>, <code>/balance</code>, <code>/quincena</code>, <code>/hormiga</code>, <code>/deudas</code>, <code>/presupuestos</code>, <code>/metas</code>, <code>/tarjetas</code>, <code>/grati 2000</code></div>
+                                    <div><strong>Ejemplos naturales:</strong> <em>"Yapeé 14 de menú"</em> · <em>"Pagué 180 de pollería con Carlos y Ana"</em> · <em>"Carlos me yapeó 40"</em></div>
                                 </div>
                                 <button type="button" id="btn-tg-unlink" class="btn btn-secondary btn-sm">
                                     <i class="fa-solid fa-link-slash"></i> Desvincular Telegram
@@ -689,12 +1177,20 @@
                 </button>
             </div>
 
-            <div class="segmented-control" id="sheet-mode-seg" style="margin-bottom:1rem;">
+            <div class="segmented-control" id="sheet-mode-seg" style="margin-bottom:0.9rem;">
                 <button type="button" class="seg-btn active" data-mode="manual"><i class="fa-solid fa-pen"></i> Manual</button>
                 <button type="button" class="seg-btn" data-mode="scan"><i class="fa-solid fa-camera"></i> Escanear IA</button>
             </div>
 
             <form id="quick-tx-form">
+                <div class="quick-presets-bar" id="sheet-quick-presets" aria-label="Atajos rápidos">
+                    <button type="button" class="preset-chip" data-preset="menu">🍽️ Menú S/ 12</button>
+                    <button type="button" class="preset-chip" data-preset="pasaje">🚌 Pasaje S/ 3</button>
+                    <button type="button" class="preset-chip" data-preset="taxi">🚕 Taxi</button>
+                    <button type="button" class="preset-chip" data-preset="bodega">🛒 Bodega</button>
+                    <button type="button" class="preset-chip" data-preset="cafe">☕ Café</button>
+                </div>
+
                 <div class="form-group">
                     <div class="segmented-control" id="quick-type-seg">
                         <button type="button" class="seg-btn active" data-value="egreso"><i class="fa-solid fa-arrow-down"></i> Egreso</button>
@@ -718,16 +1214,38 @@
                     </div>
                 </div>
 
+                <div class="form-group">
+                    <label>Medio de pago</label>
+                    <div class="mp-chips-row" id="quick-mp-chips">
+                        <button type="button" class="mp-chip active" data-mp="Yape">Yape</button>
+                        <button type="button" class="mp-chip" data-mp="Plin">Plin</button>
+                        <button type="button" class="mp-chip" data-mp="Efectivo">Efectivo</button>
+                        <button type="button" class="mp-chip" data-mp="Débito">Débito</button>
+                        <button type="button" class="mp-chip" data-mp="Crédito">Crédito</button>
+                        <button type="button" class="mp-chip" data-mp="Transferencia">Transfer.</button>
+                    </div>
+                    <input type="hidden" id="quick-medio-pago" value="Yape">
+                </div>
+
                 <div class="form-grid-2">
                     <div class="form-group">
                         <label for="quick-categoria">Categoría</label>
                         <select class="form-control" id="quick-categoria" required>
-                            <option value="Comida">Comida</option>
-                            <option value="Transporte">Transporte</option>
-                            <option value="Hogar">Hogar</option>
+                            <option value="Comida" selected>Comida / Menú</option>
+                            <option value="Mercado">Mercado / Bodega</option>
+                            <option value="Transporte">Transporte / Pasajes</option>
+                            <option value="Hogar">Hogar / Alquiler</option>
+                            <option value="Servicios">Servicios / Recibos</option>
+                            <option value="Salud">Salud / Farmacia</option>
+                            <option value="Educación">Educación</option>
+                            <option value="Salidas">Salidas y Amigos</option>
+                            <option value="Compras">Compras / Ropa</option>
                             <option value="Entretenimiento">Entretenimiento</option>
-                            <option value="Sueldo">Sueldo</option>
-                            <option value="Otros" selected>Otros</option>
+                            <option value="Tarjetas">Tarjetas / Cuotas</option>
+                            <option value="Ahorro">Ahorro / Junta</option>
+                            <option value="Sueldo">Sueldo / Quincena</option>
+                            <option value="Extras">Extras / Cachuelo</option>
+                            <option value="Otros">Otros</option>
                         </select>
                     </div>
                     <div class="form-group">
@@ -738,7 +1256,7 @@
 
                 <div class="form-group">
                     <label for="quick-descripcion">Descripción</label>
-                    <input type="text" class="form-control" id="quick-descripcion" maxlength="500" placeholder="Concepto breve">
+                    <input type="text" class="form-control" id="quick-descripcion" maxlength="500" placeholder="Ej: Menú, Yape bodega, combi...">
                 </div>
 
                 <button type="submit" id="btn-quick-submit" class="btn">
@@ -751,8 +1269,8 @@
                     <input type="file" id="sheet-receipt-file" accept="image/*,application/pdf,.pdf" hidden>
                     <div id="sheet-drop-content">
                         <i class="fa-solid fa-camera-retro drop-zone-icon"></i>
-                        <strong style="display:block; font-size:0.95rem; margin-bottom:0.25rem;">Toca para foto, galería o PDF</strong>
-                        <span style="font-size:0.8rem; color:var(--text-muted);">Se analizará y guardará automáticamente</span>
+                        <strong style="display:block; font-size:0.95rem; margin-bottom:0.25rem;">Toca para foto Yape/Plin, galería o PDF</strong>
+                        <span style="font-size:0.8rem; color:var(--text-muted);">Detecta automáticamente monto, categoría y medio de pago</span>
                     </div>
                     <div id="sheet-drop-loading" hidden>
                         <div class="sk-scan-wrap">
@@ -771,7 +1289,21 @@
         </div>
     </div>
 
-    <script src="/static/vendor/lenis.min.js?v=6" defer></script>
-    <script type="module" src="/static/app.js?v=6"></script>
+    <!-- iOS Action Sheet Modal (Abonar deuda / Aportar Meta / Nueva Cuota Tarjeta) -->
+    <div id="action-sheet-backdrop" class="sheet-backdrop" data-lenis-prevent hidden>
+        <div class="ios-sheet" role="dialog" aria-modal="true" aria-labelledby="action-sheet-title" data-lenis-prevent>
+            <div class="sheet-grabber" aria-hidden="true"></div>
+            <div class="sheet-header">
+                <h2 id="action-sheet-title">Acción rápida</h2>
+                <button type="button" id="btn-close-action-sheet" class="icon-action-btn" aria-label="Cerrar">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div id="action-sheet-body"></div>
+        </div>
+    </div>
+
+    <script src="/static/vendor/lenis.min.js?v=7" defer></script>
+    <script type="module" src="/static/app.js?v=7"></script>
 </body>
 </html>

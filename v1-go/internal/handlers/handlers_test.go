@@ -184,4 +184,29 @@ func TestMultiUserRegistrationIsolationAndTelegramCode(t *testing.T) {
 	if !strings.HasPrefix(linkPayload["command"].(string), "/vincular MK-") {
 		t.Fatalf("comando inesperado: %+v", linkPayload)
 	}
+
+	// Endpoints Perú (Packs 1-4): Chanchita, Presupuesto, Meta, Tarjeta e Insights
+	reqCh := httptest.NewRequest(http.MethodPost, "/chanchita", strings.NewReader(`{"concepto":"Pichanga","monto_total":100,"medio_pago":"Yape","participantes":[{"persona":"Pepe"},{"persona":"Tito"},{"persona":"Lucho"}]}`))
+	reqCh.AddCookie(cookieA)
+	recCh := httptest.NewRecorder()
+	router.ServeHTTP(recCh, reqCh)
+	if recCh.Code != http.StatusCreated {
+		t.Fatalf("chanchita devolvió %d: %s", recCh.Code, recCh.Body.String())
+	}
+
+	reqBud := httptest.NewRequest(http.MethodPost, "/presupuestos", strings.NewReader(`{"categoria":"Salidas","monto_limite":300,"periodo":"mensual"}`))
+	reqBud.AddCookie(cookieA)
+	recBud := httptest.NewRecorder()
+	router.ServeHTTP(recBud, reqBud)
+	if recBud.Code != http.StatusCreated {
+		t.Fatalf("presupuesto devolvió %d: %s", recBud.Code, recBud.Body.String())
+	}
+
+	reqIns := httptest.NewRequest(http.MethodGet, "/insights/peru?scope=this_month", nil)
+	reqIns.AddCookie(cookieA)
+	recIns := httptest.NewRecorder()
+	router.ServeHTTP(recIns, reqIns)
+	if recIns.Code != http.StatusOK || !strings.Contains(recIns.Body.String(), "gasto_hormiga") {
+		t.Fatalf("insights/peru devolvió %d: %s", recIns.Code, recIns.Body.String())
+	}
 }

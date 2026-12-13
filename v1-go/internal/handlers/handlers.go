@@ -161,10 +161,31 @@ func (s *Server) Routes() http.Handler {
 	r.Put("/transacciones/{txID}", s.editarTransaccion)
 	r.Delete("/transacciones/{txID}", s.eliminarTx)
 	r.Get("/resumen", s.obtenerResumen)
+	r.Get("/insights/peru", s.obtenerInsightsPeru)
 
 	r.Post("/deudas", s.crearDeuda)
 	r.Get("/deudas", s.listarDeudas)
+	r.Post("/deudas/{debtID}/abonar", s.abonarDeuda)
+	r.Get("/deudas/{debtID}/abonos", s.listarAbonosDeuda)
 	r.Delete("/deudas/{debtID}", s.desactivarDeuda)
+	r.Post("/chanchita", s.crearChanchita)
+
+	r.Get("/presupuestos", s.listarPresupuestos)
+	r.Post("/presupuestos", s.guardarPresupuesto)
+	r.Delete("/presupuestos/{budgetID}", s.eliminarPresupuesto)
+
+	r.Get("/metas", s.listarMetas)
+	r.Post("/metas", s.crearMeta)
+	r.Post("/metas/{goalID}/aportar", s.aportarMeta)
+	r.Delete("/metas/{goalID}", s.eliminarMeta)
+
+	r.Get("/tarjetas", s.listarTarjetas)
+	r.Post("/tarjetas", s.crearTarjeta)
+	r.Delete("/tarjetas/{cardID}", s.eliminarTarjeta)
+	r.Post("/tarjetas/{cardID}/cuotas", s.agregarCuotaTarjeta)
+	r.Post("/tarjetas/cuotas/{instID}/pagar", s.pagarCuotaTarjeta)
+	r.Delete("/tarjetas/cuotas/{instID}", s.eliminarCuotaTarjeta)
+
 	r.Post("/recordatorios", s.crearRecordatorio)
 	r.Get("/recordatorios", s.listarRecordatorios)
 	r.Delete("/recordatorios/{recID}", s.desactivarRecordatorio)
@@ -382,14 +403,26 @@ func (s *Server) crearTransaccion(w http.ResponseWriter, r *http.Request) {
 		desc = strings.TrimSpace(fmt.Sprintf("%s [Equiv. a %s %.2f con T.C. %.4f]", desc, moneda, trans.Monto, tasa))
 	}
 	mOrig := trans.Monto
-	tx, err := services.InsertarTransaccion(s.DB, user.ID, montoFinal, tipoClean, trans.Categoria, desc, fechaStr, moneda, &mOrig, nil)
+	tx, err := services.InsertarTransaccion(s.DB, user.ID, montoFinal, tipoClean, trans.Categoria, desc, fechaStr, moneda, &mOrig, nil, trans.MedioPago)
 	if err != nil {
 		log.Printf("Error guardando transacción: %v", err)
 		writeErr(w, http.StatusInternalServerError, "No se pudo guardar la transacción.")
 		return
 	}
+	budgetAlert := ""
+	if tipoClean == "egreso" {
+		budgetAlert = services.EvaluarAlertaPresupuesto(s.DB, user.ID, tx.Categoria)
+	}
 	s.WsManager.BroadcastToUser(user.ID, "transactions_updated", tx)
-	writeJSON(w, http.StatusCreated, tx)
+	out := map[string]any{
+		"id": tx.ID, "monto": tx.Monto, "tipo": tx.Tipo, "categoria": tx.Categoria,
+		"descripcion": tx.Descripcion, "fecha": tx.Fecha, "fecha_registro": tx.FechaRegistro,
+		"moneda": tx.Moneda, "medio_pago": tx.MedioPago,
+	}
+	if budgetAlert != "" {
+		out["budget_alert"] = budgetAlert
+	}
+	writeJSON(w, http.StatusCreated, out)
 }
 
 func (s *Server) escanearRecibo(w http.ResponseWriter, r *http.Request) {
@@ -437,20 +470,26 @@ func (s *Server) escanearRecibo(w http.ResponseWriter, r *http.Request) {
 		mOrig = &f
 	}
 	mh := fmt.Sprint(ext["media_hash"])
+	mpStr, _ := ext["medio_pago"].(string)
 	tx, err := services.InsertarTransaccion(
 		s.DB, user.ID, ext["monto"].(float64), ext["tipo"].(string), ext["categoria"].(string),
 		ext["descripcion"].(string), ext["fecha"].(string), ext["moneda_original"].(string),
-		mOrig, &mh,
+		mOrig, &mh, mpStr,
 	)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "No se pudo analizar el recibo con IA.")
 		return
 	}
+	budgetAlert := ""
+	if tx.Tipo == "egreso" {
+		budgetAlert = services.EvaluarAlertaPresupuesto(s.DB, user.ID, tx.Categoria)
+	}
 	s.WsManager.BroadcastToUser(user.ID, "transactions_updated", tx)
 	out := map[string]any{
 		"id": tx.ID, "monto": tx.Monto, "tipo": tx.Tipo, "categoria": tx.Categoria,
 		"descripcion": tx.Descripcion, "fecha": tx.Fecha, "fecha_registro": tx.FechaRegistro,
-		"moneda": tx.Moneda, "duplicate_warning": ext["duplicate_warning"], "ai_remaining": rem,
+		"moneda": tx.Moneda, "medio_pago": tx.MedioPago, "duplicate_warning": ext["duplicate_warning"],
+		"budget_alert": budgetAlert, "ai_remaining": rem,
 	}
 	writeJSON(w, http.StatusCreated, out)
 }
@@ -578,6 +617,7 @@ func (s *Server) editarTransaccion(w http.ResponseWriter, r *http.Request) {
 		desc = strings.TrimSpace(fmt.Sprintf("%s [Equiv. a %s %.2f con T.C. %.4f]", desc, moneda, trans.Monto, tasa))
 	}
 	catClean := services.NormalizarCategoria(trans.Categoria, tipoClean)
+	mpClean := services.NormalizarMedioPago(trans.MedioPago)
 
 	var fechaReg string
 	err := s.DB.QueryRow("SELECT fecha_registro FROM transactions WHERE id = ? AND user_id = ? AND deleted_at IS NULL", txID, user.ID).Scan(&fechaReg)
@@ -590,9 +630,9 @@ func (s *Server) editarTransaccion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err = s.DB.Exec(
-		`UPDATE transactions SET monto = ?, tipo = ?, categoria = ?, descripcion = ?, fecha = ?, moneda_original = ?, monto_original = ?
+		`UPDATE transactions SET monto = ?, tipo = ?, categoria = ?, descripcion = ?, fecha = ?, moneda_original = ?, monto_original = ?, medio_pago = ?
 		 WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
-		montoFinal, tipoClean, catClean, desc, fechaStr, moneda, trans.Monto, txID, user.ID,
+		montoFinal, tipoClean, catClean, desc, fechaStr, moneda, trans.Monto, mpClean, txID, user.ID,
 	)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -600,7 +640,7 @@ func (s *Server) editarTransaccion(w http.ResponseWriter, r *http.Request) {
 	}
 	updated := models.TransactionResponse{
 		ID: txID, Monto: montoFinal, Tipo: tipoClean, Categoria: catClean,
-		Descripcion: desc, Fecha: fechaStr, FechaRegistro: fechaReg, Moneda: "PEN",
+		Descripcion: desc, Fecha: fechaStr, FechaRegistro: fechaReg, Moneda: "PEN", MedioPago: mpClean,
 	}
 	s.WsManager.BroadcastToUser(user.ID, "transactions_updated", updated)
 	writeJSON(w, http.StatusOK, updated)
@@ -695,19 +735,11 @@ func (s *Server) crearDeuda(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "JSON inválido.")
 		return
 	}
-	if err := in.Validate(); err != nil {
+	doc, err := services.CrearDeudaDetallada(s.DB, user.ID, in)
+	if err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	id := services.NewShortID(16)
-	now := config.LimaNow().Format("2006-01-02T15:04:05.000000-05:00")
-	persona := strings.TrimSpace(in.Persona)
-	desc := strings.TrimSpace(in.Descripcion)
-	if _, err := s.DB.Exec("INSERT INTO debts (id, user_id, persona, monto, tipo, descripcion, fecha_registro, activo) VALUES (?, ?, ?, ?, ?, ?, ?, 1)", id, user.ID, persona, in.Monto, in.Tipo, desc, now); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	doc := map[string]any{"id": id, "persona": persona, "monto": in.Monto, "tipo": in.Tipo, "descripcion": desc, "fecha_registro": now, "activo": true}
 	s.WsManager.BroadcastToUser(user.ID, "debts_updated", doc)
 	writeJSON(w, http.StatusCreated, doc)
 }
@@ -717,19 +749,10 @@ func (s *Server) listarDeudas(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := s.DB.Query("SELECT id, persona, monto, tipo, descripcion, fecha_registro FROM debts WHERE user_id = ? AND activo = 1 ORDER BY fecha_registro DESC", user.ID)
+	out, err := services.ListarDeudasDetalladas(s.DB, user.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
-	}
-	defer rows.Close()
-	out := []map[string]any{}
-	for rows.Next() {
-		var id, persona, tipo, desc, fechaReg string
-		var monto float64
-		if rows.Scan(&id, &persona, &monto, &tipo, &desc, &fechaReg) == nil {
-			out = append(out, map[string]any{"id": id, "persona": persona, "monto": monto, "tipo": tipo, "descripcion": desc, "fecha_registro": fechaReg, "activo": true})
-		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

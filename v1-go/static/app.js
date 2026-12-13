@@ -1,9 +1,20 @@
+import { initPeruModules, mpBadgeClass, setMpChips } from './peru.js?v=7';
+
 const CATEGORY_ICONS = {
   Comida: 'fa-utensils',
-  Transporte: 'fa-car-side',
+  Mercado: 'fa-basket-shopping',
+  Transporte: 'fa-bus',
   Hogar: 'fa-house',
+  Servicios: 'fa-bolt',
+  Salud: 'fa-pills',
+  Educación: 'fa-graduation-cap',
+  Salidas: 'fa-champagne-glasses',
+  Compras: 'fa-bag-shopping',
   Entretenimiento: 'fa-film',
+  Tarjetas: 'fa-credit-card',
+  Ahorro: 'fa-piggy-bank',
   Sueldo: 'fa-briefcase',
+  Extras: 'fa-coins',
   Otros: 'fa-layer-group',
 };
 
@@ -36,6 +47,11 @@ const state = {
   reminders: [],
   subscriptions: [],
   subscriptionSummary: null,
+  peruInsights: null,
+  budgets: [],
+  goals: [],
+  cardsData: null,
+  peruMod: null,
   ws: null,
   wsReconnectDelay: 1500,
   charts: { bar: null, line: null },
@@ -215,6 +231,10 @@ function handleSessionExpired() {
   state.reminders = [];
   state.subscriptions = [];
   state.subscriptionSummary = null;
+  state.peruInsights = null;
+  state.budgets = [];
+  state.goals = [];
+  state.cardsData = null;
   state.email = '';
   state.telegramLinked = false;
   if ($('tg-code-box')) $('tg-code-box').hidden = true;
@@ -359,10 +379,13 @@ async function switchSection(sectionId) {
   } else if (sectionId === 'sec-transactions') {
     renderTransactions();
     renderTrash();
+    state.peruMod?.renderBudgets();
   } else if (sectionId === 'sec-debts') {
     renderDebtsAndReminders();
   } else if (sectionId === 'sec-subscriptions') {
     renderSubscriptions();
+    state.peruMod?.renderGoals();
+    state.peruMod?.renderCards();
   }
   requestAnimationFrame(() => state.lenis?.resize());
 }
@@ -546,7 +569,10 @@ function initWebSocket() {
         msg.event === 'deleted_transactions_updated' ||
         msg.event === 'debts_updated' ||
         msg.event === 'reminders_updated' ||
-        msg.event === 'subscriptions_updated'
+        msg.event === 'subscriptions_updated' ||
+        msg.event === 'budgets_updated' ||
+        msg.event === 'goals_updated' ||
+        msg.event === 'cards_updated'
       ) {
         cargarDatos();
       }
@@ -572,7 +598,8 @@ function initWebSocket() {
    =========================== */
 async function cargarDatos(opts = {}) {
   try {
-    const [txResp, resResp, debtsResp, remResp, subsResp, subSumResp, delResp] = await Promise.all([
+    const scopeParam = encodeURIComponent(state.monthScope || 'all');
+    const [txResp, resResp, debtsResp, remResp, subsResp, subSumResp, delResp, insResp, budResp, goalsResp, cardsResp] = await Promise.all([
       apiFetch('/transacciones?limit=500'),
       apiFetch('/resumen'),
       apiFetch('/deudas'),
@@ -580,6 +607,10 @@ async function cargarDatos(opts = {}) {
       apiFetch('/suscripciones'),
       apiFetch('/suscripciones/resumen'),
       apiFetch('/transacciones/eliminadas?limit=200'),
+      apiFetch(`/insights/peru?scope=${scopeParam}`),
+      apiFetch('/presupuestos'),
+      apiFetch('/metas'),
+      apiFetch('/tarjetas'),
     ]);
 
     if (opts.silentIfStaleToken !== undefined && opts.silentIfStaleToken !== state.navToken) {
@@ -594,6 +625,10 @@ async function cargarDatos(opts = {}) {
     state.subscriptions = subsResp.ok ? await subsResp.json() : [];
     state.subscriptionSummary = subSumResp.ok ? await subSumResp.json() : null;
     state.deletedTransactions = delResp.ok ? await delResp.json() : [];
+    state.peruInsights = insResp.ok ? await insResp.json() : null;
+    state.budgets = budResp.ok ? await budResp.json() : [];
+    state.goals = goalsResp.ok ? await goalsResp.json() : [];
+    state.cardsData = cardsResp.ok ? await cardsResp.json() : null;
 
     if (opts.deferRender) {
       return resumenGlobal;
@@ -603,8 +638,11 @@ async function cargarDatos(opts = {}) {
     renderDashboard(resumenGlobal);
     renderTransactions();
     renderTrash();
+    state.peruMod?.renderBudgets();
     renderDebtsAndReminders();
     renderSubscriptions();
+    state.peruMod?.renderGoals();
+    state.peruMod?.renderCards();
     requestAnimationFrame(() => state.lenis?.resize());
   } catch (err) {
     if (err.message !== 'Sesión expirada.') {
@@ -619,11 +657,28 @@ async function cargarDatos(opts = {}) {
 
 function getScopedTransactions() {
   const hoyStr = fechaHoyLima();
-  const [yr, mo] = hoyStr.split('-').map(Number);
+  const [yr, mo, dy] = hoyStr.split('-').map(Number);
   const thisMonthPrefix = `${yr}-${String(mo).padStart(2, '0')}`;
   const prevDate = new Date(yr, mo - 2, 1);
   const lastMonthPrefix = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
 
+  if (state.monthScope === 'week') {
+    const nowLocal = new Date(yr, mo - 1, dy);
+    const wd = nowLocal.getDay() === 0 ? 7 : nowLocal.getDay();
+    const mon = new Date(yr, mo - 1, dy - (wd - 1));
+    const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+    const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const s = fmt(mon);
+    const e = fmt(sun);
+    return state.transactions.filter((t) => String(t.fecha || '') >= s && String(t.fecha || '') <= e);
+  }
+  if (state.monthScope === 'quincena') {
+    const startDay = dy <= 15 ? 1 : 16;
+    const endDay = dy <= 15 ? 15 : new Date(yr, mo, 0).getDate();
+    const s = `${thisMonthPrefix}-${String(startDay).padStart(2, '0')}`;
+    const e = `${thisMonthPrefix}-${String(endDay).padStart(2, '0')}`;
+    return state.transactions.filter((t) => String(t.fecha || '') >= s && String(t.fecha || '') <= e);
+  }
   if (state.monthScope === 'this_month') {
     return state.transactions.filter((t) => String(t.fecha || '').startsWith(thisMonthPrefix));
   }
@@ -666,10 +721,16 @@ function renderDashboard(resumenGlobal) {
 
   $('sum-ingresos').textContent = fmtMoney(ingresos, 'PEN');
   $('sum-egresos').textContent = fmtMoney(egresos, 'PEN');
-  $('sum-balance-sub').textContent =
-    state.monthScope === 'all' ? 'Saldo consolidado histórico' :
-    state.monthScope === 'this_month' ? 'Balance del mes actual' : 'Balance del mes anterior';
+  const scopeLabels = {
+    all: 'Saldo consolidado histórico',
+    week: 'Balance de esta semana',
+    quincena: 'Balance de esta quincena',
+    this_month: 'Balance del mes actual',
+    last_month: 'Balance del mes anterior',
+  };
+  $('sum-balance-sub').textContent = scopeLabels[state.monthScope] || 'Saldo consolidado';
 
+  state.peruMod?.renderPeruInsights();
   renderAlerts();
   renderCharts();
   renderRecentPreview(scoped.slice(0, 6));
@@ -701,6 +762,42 @@ function renderAlerts() {
         el('div', {}, [
           el('strong', { textContent: `${r.titulo}: ` }),
           el('span', { textContent: `vence el ${r.fecha}${r.descripcion ? ` — ${r.descripcion}` : ''}.` }),
+        ]),
+      ])
+    );
+  }
+
+  if (state.peruInsights?.fx_risk_warning) {
+    box.appendChild(
+      el('div', { className: 'alert-banner' }, [
+        el('i', { className: 'fa-solid fa-dollar-sign', style: 'margin-top:2px;' }),
+        el('div', {}, [
+          el('strong', { textContent: 'Riesgo cambiario USD/PEN: ' }),
+          el('span', { textContent: state.peruInsights.fx_risk_warning }),
+        ]),
+      ])
+    );
+  }
+
+  for (const b of (state.budgets || []).filter((x) => x.estado === 'exceeded' || x.estado === 'warning')) {
+    box.appendChild(
+      el('div', { className: 'alert-banner' }, [
+        el('i', { className: 'fa-solid fa-gauge-high', style: 'margin-top:2px;' }),
+        el('div', {}, [
+          el('strong', { textContent: `Tope ${b.categoria} (${Math.round(b.porcentaje)}%): ` }),
+          el('span', { textContent: `${fmtMoney(b.gastado, 'PEN')} de ${fmtMoney(b.monto_limite, 'PEN')} (${b.periodo_label || b.periodo}).` }),
+        ]),
+      ])
+    );
+  }
+
+  for (const c of (state.cardsData?.tarjetas || []).filter((x) => Number(x.dias_para_pago) <= 3)) {
+    box.appendChild(
+      el('div', { className: 'alert-banner' }, [
+        el('i', { className: 'fa-solid fa-credit-card', style: 'margin-top:2px;' }),
+        el('div', {}, [
+          el('strong', { textContent: `Tarjeta ${c.nombre}: ` }),
+          el('span', { textContent: `pago límite el ${c.proximo_pago} (en ${c.dias_para_pago} día/s).` }),
         ]),
       ])
     );
@@ -848,6 +945,8 @@ function buildTransactionRow(tx, compact = false) {
         el('div', { className: 'row-meta' }, [
           el('span', { textContent: tx.categoria || 'Otros' }),
           el('span', { textContent: '•' }),
+          el('span', { className: `mp-badge ${mpBadgeClass(tx.medio_pago)}`, textContent: tx.medio_pago || 'Efectivo' }),
+          el('span', { textContent: '•' }),
           el('span', { className: 'tabular', textContent: tx.fecha || '' }),
           tx.moneda && tx.moneda !== 'PEN' ? el('span', { className: 'pill-badge soon', textContent: tx.moneda }) : null,
         ]),
@@ -884,14 +983,16 @@ function getFilteredTransactions() {
   const q = $('search-q').value.trim().toLowerCase();
   const tipo = $('filter-tipo').value;
   const cat = $('filter-cat').value;
+  const medio = $('filter-medio')?.value || '';
   const mon = $('filter-moneda').value;
 
   return state.transactions.filter((tx) => {
     if (tipo && tx.tipo !== tipo) return false;
     if (cat && tx.categoria !== cat) return false;
+    if (medio && (tx.medio_pago || 'Efectivo') !== medio) return false;
     if (mon && String(tx.moneda || 'PEN').toUpperCase() !== mon) return false;
     if (q) {
-      const hay = `${tx.descripcion || ''} ${tx.categoria || ''} ${tx.fecha || ''} ${tx.monto || ''}`.toLowerCase();
+      const hay = `${tx.descripcion || ''} ${tx.categoria || ''} ${tx.medio_pago || ''} ${tx.fecha || ''} ${tx.monto || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -927,6 +1028,7 @@ function startEditTransaction(tx) {
   $('btn-tx-cancel-edit').hidden = false;
 
   setSegmentedValue('tx-type-seg', 'value', tx.tipo, 'tipo');
+  setMpChips('main-mp-chips', 'medio-pago', tx.medio_pago || 'Efectivo');
   $('monto').value = Number(tx.monto || 0).toFixed(2);
   $('moneda').value = 'PEN';
   $('categoria').value = tx.categoria || 'Otros';
@@ -939,8 +1041,9 @@ function cancelEditTransaction() {
   state.editTransactionId = null;
   $('finance-form').reset();
   setSegmentedValue('tx-type-seg', 'value', 'egreso', 'tipo');
+  setMpChips('main-mp-chips', 'medio-pago', 'Yape');
   $('moneda').value = 'PEN';
-  $('categoria').value = 'Otros';
+  $('categoria').value = 'Comida';
   $('fecha').value = fechaHoyLima();
   $('form-title').textContent = 'Nueva Transacción';
   $('btn-tx-submit-label').textContent = 'Guardar movimiento';
@@ -1032,49 +1135,7 @@ function downloadExport(formato) {
    DEBTS & REMINDERS
    =========================== */
 function renderDebtsAndReminders() {
-  const dBox = $('debts-container');
-  clearNode(dBox);
-  if (state.debts.length === 0) {
-    dBox.appendChild(
-      el('div', { className: 'empty-state' }, [
-        el('i', { className: 'fa-solid fa-handshake' }),
-        el('span', { textContent: 'No hay deudas pendientes.' }),
-      ])
-    );
-  } else {
-    for (const d of state.debts) {
-      const esCobrar = d.tipo === 'me_deben';
-      dBox.appendChild(
-        el('article', { className: 'list-row' }, [
-          el('div', { className: 'list-row-left' }, [
-            el('div', { className: `cat-avatar ${esCobrar ? 'ingreso' : 'egreso'}` },
-              el('i', { className: `fa-solid ${esCobrar ? 'fa-hand-holding-dollar' : 'fa-money-bill-wave'}` })
-            ),
-            el('div', { className: 'row-text' }, [
-              el('div', { className: 'row-title', textContent: `${d.persona} (${esCobrar ? 'Me debe' : 'Le debo'})` }),
-              el('div', { className: 'row-meta', textContent: d.descripcion || 'Sin detalle' }),
-            ]),
-          ]),
-          el('div', { className: 'row-right' }, [
-            el('span', { className: `tx-amount tabular ${esCobrar ? 'ingreso' : 'egreso'}`, textContent: fmtMoney(d.monto, 'PEN') }),
-            el('button', {
-              type: 'button',
-              className: 'icon-action-btn success',
-              title: 'Marcar como pagada',
-              'aria-label': 'Saldar deuda',
-              onClick: async () => {
-                const r = await apiFetch(`/deudas/${encodeURIComponent(d.id)}`, { method: 'DELETE' });
-                if (r.ok) {
-                  showToast('Deuda saldada.', 'success');
-                  cargarDatos();
-                }
-              },
-            }, el('i', { className: 'fa-solid fa-check' })),
-          ]),
-        ])
-      );
-    }
-  }
+  state.peruMod?.renderDebtsPro();
 
   const rBox = $('reminders-container');
   clearNode(rBox);
@@ -1374,7 +1435,10 @@ async function uploadReceiptFile(file, isSheet = false) {
     if (dupWarn) {
       showToast(dupWarn, 'warning');
     } else {
-      showToast(`Registrado: ${tx.categoria || 'Movimiento'} (${fmtMoney(tx.monto, 'PEN')})`, 'success');
+      showToast(`Registrado: ${tx.categoria || 'Movimiento'} · ${tx.medio_pago || 'Yape'} (${fmtMoney(tx.monto, 'PEN')})`, 'success');
+    }
+    if (res.budget_alert) {
+      showToast(res.budget_alert.replace(/\*/g, ''), 'warning');
     }
     await Promise.all([cargarDatos(), refreshAuthProfile()]);
     if (isSheet) closeQuickSheet();
@@ -1436,6 +1500,28 @@ function closeQuickSheet() {
   }, 260);
 }
 
+function openActionSheet(title, bodyNode) {
+  const backdrop = $('action-sheet-backdrop');
+  if (!backdrop) return;
+  $('action-sheet-title').textContent = title || 'Acción rápida';
+  const body = $('action-sheet-body');
+  clearNode(body);
+  if (bodyNode) body.appendChild(bodyNode);
+  pauseLenis();
+  backdrop.hidden = false;
+  requestAnimationFrame(() => backdrop.classList.add('is-open'));
+}
+
+function closeActionSheet() {
+  const backdrop = $('action-sheet-backdrop');
+  if (!backdrop) return;
+  backdrop.classList.remove('is-open');
+  setTimeout(() => {
+    backdrop.hidden = true;
+    resumeLenis();
+  }, 260);
+}
+
 /* ===========================
    EVENT LISTENERS & INIT
    =========================== */
@@ -1447,13 +1533,48 @@ function setupEventHandlers() {
   $('btn-view-all-tx').addEventListener('click', () => switchSection('sec-transactions'));
 
   // Segmented controls
-  setupSegmented('month-filter-seg', null, (val) => {
+  setupSegmented('month-filter-seg', null, async (val) => {
     state.monthScope = val || 'all';
-    renderDashboard();
+    try {
+      const r = await apiFetch(`/insights/peru?scope=${encodeURIComponent(state.monthScope)}`);
+      if (r.ok) state.peruInsights = await r.json();
+    } catch {}
+    renderDashboard(state.lastResumen);
+  });
+  setupSegmented('tx-subtab-seg', null, (mode) => {
+    $('tx-ledger-pane').hidden = mode !== 'ledger';
+    $('tx-budgets-pane').hidden = mode !== 'budgets';
+    requestAnimationFrame(() => state.lenis?.resize());
+  });
+  setupSegmented('debts-subtab-seg', null, (mode) => {
+    $('debts-main-pane').hidden = mode !== 'debts';
+    $('debts-chanchita-pane').hidden = mode !== 'chanchita';
+    $('debts-reminders-pane').hidden = mode !== 'reminders';
+    requestAnimationFrame(() => state.lenis?.resize());
+  });
+  setupSegmented('fijos-subtab-seg', null, (mode) => {
+    $('fijos-subs-pane').hidden = mode !== 'subs';
+    $('fijos-goals-pane').hidden = mode !== 'goals';
+    $('fijos-cards-pane').hidden = mode !== 'cards';
+    requestAnimationFrame(() => state.lenis?.resize());
+  });
+  setupSegmented('goal-kind-seg', 'goal-kind', (val) => {
+    if ($('goal-junta-fields')) $('goal-junta-fields').hidden = val !== 'junta';
   });
   setupSegmented('tx-type-seg', 'tipo');
   setupSegmented('debt-type-seg', 'debt-tipo');
   setupSegmented('quick-type-seg', 'quick-tipo');
+
+  // Action Sheet modal listeners
+  $('btn-close-action-sheet')?.addEventListener('click', closeActionSheet);
+  $('action-sheet-backdrop')?.addEventListener('click', (ev) => {
+    if (ev.target === $('action-sheet-backdrop')) closeActionSheet();
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && $('action-sheet-backdrop') && !$('action-sheet-backdrop').hidden) {
+      closeActionSheet();
+    }
+  });
   setupSegmented('sheet-mode-seg', null, (mode) => {
     $('quick-tx-form').hidden = mode !== 'manual';
     $('quick-scan-pane').hidden = mode !== 'scan';
@@ -1489,6 +1610,7 @@ function setupEventHandlers() {
         monto: parseFloat($('quick-monto').value),
         tipo: $('quick-tipo').value,
         moneda: $('quick-moneda').value,
+        medio_pago: $('quick-medio-pago')?.value || 'Yape',
         categoria: $('quick-categoria').value,
         fecha: $('quick-fecha').value,
         descripcion: $('quick-descripcion').value.trim(),
@@ -1502,11 +1624,14 @@ function setupEventHandlers() {
         showToast(await parseErrorDetail(resp, 'Revisa los datos ingresados.'), 'error');
         return;
       }
+      const saved = await resp.json().catch(() => ({}));
       $('quick-tx-form').reset();
       setSegmentedValue('quick-type-seg', 'value', 'egreso', 'quick-tipo');
+      setMpChips('quick-mp-chips', 'quick-medio-pago', 'Yape');
       $('quick-fecha').value = fechaHoyLima();
       closeQuickSheet();
       showToast('Movimiento guardado.', 'success');
+      if (saved.budget_alert) showToast(saved.budget_alert.replace(/\*/g, ''), 'warning');
       await cargarDatos();
     } finally {
       btn.disabled = false;
@@ -1633,6 +1758,7 @@ function setupEventHandlers() {
         monto: parseFloat($('monto').value),
         tipo: $('tipo').value,
         moneda: $('moneda').value,
+        medio_pago: $('medio-pago')?.value || 'Yape',
         categoria: $('categoria').value,
         fecha: $('fecha').value,
         descripcion: $('descripcion').value.trim(),
@@ -1648,8 +1774,10 @@ function setupEventHandlers() {
         showToast(await parseErrorDetail(resp, 'Error al guardar el movimiento.'), 'error');
         return;
       }
+      const saved = await resp.json().catch(() => ({}));
       cancelEditTransaction();
       showToast(isEdit ? 'Movimiento actualizado.' : 'Movimiento registrado.', 'success');
+      if (saved.budget_alert) showToast(saved.budget_alert.replace(/\*/g, ''), 'warning');
       await cargarDatos();
     } finally {
       btn.disabled = false;
@@ -1658,14 +1786,15 @@ function setupEventHandlers() {
   $('btn-tx-cancel-edit').addEventListener('click', cancelEditTransaction);
 
   // Filters & Exports
-  ['search-q', 'filter-tipo', 'filter-cat', 'filter-moneda'].forEach((id) => {
-    $(id).addEventListener('input', renderTransactions);
-    $(id).addEventListener('change', renderTransactions);
+  ['search-q', 'filter-tipo', 'filter-cat', 'filter-medio', 'filter-moneda'].forEach((id) => {
+    $(id)?.addEventListener('input', renderTransactions);
+    $(id)?.addEventListener('change', renderTransactions);
   });
   $('btn-clear-filters').addEventListener('click', () => {
     $('search-q').value = '';
     $('filter-tipo').value = '';
     $('filter-cat').value = '';
+    if ($('filter-medio')) $('filter-medio').value = '';
     $('filter-moneda').value = '';
     renderTransactions();
   });
@@ -1686,8 +1815,11 @@ function setupEventHandlers() {
       body: JSON.stringify({
         persona: $('debt-persona').value.trim(),
         monto: parseFloat($('debt-monto').value),
+        moneda: $('debt-moneda')?.value || 'PEN',
         tipo: $('debt-tipo').value,
         descripcion: $('debt-desc').value.trim(),
+        fecha_limite: $('debt-fecha-limite')?.value || '',
+        telefono: $('debt-telefono')?.value.trim() || '',
       }),
     });
     if (!resp.ok) {
@@ -1759,6 +1891,23 @@ function setupEventHandlers() {
   // Drop zones
   bindDropZone('drop-zone', 'receipt-file', false);
   bindDropZone('sheet-drop-zone', 'sheet-receipt-file', true);
+
+  // Inicializar módulos Perú (Packs 1-4)
+  state.peruMod = initPeruModules({
+    $,
+    el,
+    clearNode,
+    fmtMoney,
+    showToast,
+    apiFetch,
+    parseErrorDetail,
+    state,
+    cargarDatos,
+    openActionSheet,
+    closeActionSheet,
+    setSegmentedValue,
+    fechaHoyLima,
+  });
 }
 
 window.addEventListener('DOMContentLoaded', () => {

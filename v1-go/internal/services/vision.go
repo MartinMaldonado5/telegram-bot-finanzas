@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"finanzas-bot/internal/config"
+	"finanzas-bot/internal/models"
 )
 
 const MaxReceiptBytes = 20 * 1024 * 1024
@@ -42,14 +43,15 @@ func AnalizarReciboConIA(
 	}
 	hoy := config.LimaTodayStr()
 	instrucciones := fmt.Sprintf(
-		"Analiza este comprobante, captura de pago o transferencia (Yape, Plin, banco, boleta o ticket). Determina con precisión:\n"+
-			"- tipo: 'ingreso' o 'egreso'.\n"+
+		"Analiza este comprobante peruano, captura de pago o transferencia (Yape, Plin, BCP, Interbank, BBVA, Scotiabank, POS, boleta o ticket). Determina con precisión:\n"+
+			"- tipo: 'ingreso' o 'egreso' (si dice '¡Te yapearon!' o 'Recibiste' es ingreso; si dice '¡Yapeaste!' o 'Pagaste' es egreso).\n"+
 			"- monto: monto total numérico positivo.\n"+
 			"- moneda: 'PEN', 'USD' o 'EUR'. Por defecto PEN.\n"+
-			"- categoria: una de ['Comida', 'Transporte', 'Sueldo', 'Hogar', 'Entretenimiento', 'Otros'].\n"+
+			"- categoria: una de %v.\n"+
+			"- medio_pago: una de ['Yape', 'Plin', 'Efectivo', 'Débito', 'Crédito', 'Transferencia'] (detecta si es captura morada de Yape, turquesa de Plin, voucher POS o transferencia bancaria).\n"+
 			"- descripcion: comercio, persona o motivo corto y claro.\n"+
 			"- fecha: formato AAAA-MM-DD (si no aparece, usa %s).\n"+
-			"- confianza: 'alta', 'media' o 'baja'.", hoy,
+			"- confianza: 'alta', 'media' o 'baja'.", models.CategoriasPermitidas, hoy,
 	)
 	if strings.TrimSpace(caption) != "" {
 		instrucciones += "\nNota o contexto adicional del usuario: " + strings.TrimSpace(caption)
@@ -93,13 +95,14 @@ func AnalizarReciboConIA(
 					"properties": map[string]any{
 						"monto":       map[string]any{"type": "number"},
 						"tipo":        map[string]any{"type": "string", "enum": []string{"ingreso", "egreso"}},
-						"categoria":   map[string]any{"type": "string", "enum": []string{"Comida", "Transporte", "Sueldo", "Hogar", "Entretenimiento", "Otros"}},
+						"categoria":   map[string]any{"type": "string", "enum": models.CategoriasPermitidas},
+						"medio_pago":  map[string]any{"type": "string", "enum": models.MediosPagoPermitidos},
 						"descripcion": map[string]any{"type": "string"},
 						"fecha":       map[string]any{"type": "string"},
 						"moneda":      map[string]any{"type": "string"},
 						"confianza":   map[string]any{"type": "string", "enum": []string{"alta", "media", "baja"}},
 					},
-					"required":             []string{"monto", "tipo", "categoria", "descripcion", "fecha", "moneda", "confianza"},
+					"required":             []string{"monto", "tipo", "categoria", "medio_pago", "descripcion", "fecha", "moneda", "confianza"},
 					"additionalProperties": false,
 				},
 			},
@@ -150,6 +153,7 @@ func AnalizarReciboConIA(
 		Monto       float64 `json:"monto"`
 		Tipo        string  `json:"tipo"`
 		Categoria   string  `json:"categoria"`
+		MedioPago   string  `json:"medio_pago"`
 		Descripcion string  `json:"descripcion"`
 		Fecha       string  `json:"fecha"`
 		Moneda      string  `json:"moneda"`
@@ -172,6 +176,7 @@ func AnalizarReciboConIA(
 		desc = strings.TrimSpace(fmt.Sprintf("%s [Equiv. a %s %.2f T.C. %.4f]", desc, monOrig, montoOrig, tasa))
 	}
 	cat := NormalizarCategoria(ext.Categoria, ext.Tipo)
+	medioPago := NormalizarMedioPago(ext.MedioPago)
 
 	dupWarn := ""
 	if dupMedia != nil {
@@ -190,6 +195,7 @@ func AnalizarReciboConIA(
 		"monto":             math.Round(montoPEN*100) / 100,
 		"tipo":              ext.Tipo,
 		"categoria":         cat,
+		"medio_pago":        medioPago,
 		"descripcion":       desc,
 		"fecha":             ext.Fecha,
 		"moneda_original":   monOrig,

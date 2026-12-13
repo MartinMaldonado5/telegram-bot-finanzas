@@ -1685,6 +1685,302 @@ textarea.form-control {
   .filters-bar {
     grid-template-columns: 1fr;
   }
+
+  .peru-insights-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ===================================================
+   PERÚ MODULES: INSIGHTS, YAPE/PLIN CHIPS, CHANCHITA,
+   PRESUPUESTOS, METAS/JUNTAS Y TARJETAS
+   =================================================== */
+.segmented-scroll {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+}
+.segmented-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.peru-insights-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.9rem;
+  margin-bottom: 1rem;
+}
+
+.insight-card {
+  padding: 1rem 1.1rem;
+  border-radius: var(--radius-card);
+  background: var(--glass-bg);
+  backdrop-filter: saturate(160%) blur(20px);
+  -webkit-backdrop-filter: saturate(160%) blur(20px);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.insight-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.insight-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.insight-value {
+  font-size: 1.55rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--text-main);
+}
+
+.insight-sub {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.payment-chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.42rem;
+  align-items: center;
+}
+
+.rule-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.rule-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.rule-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.35s var(--ease-spring);
+}
+
+.progress-fill.green { background: var(--ios-green); }
+.progress-fill.amber { background: var(--ios-amber); }
+.progress-fill.red { background: var(--ios-red); }
+.progress-fill.cyan { background: var(--ios-cyan); }
+
+.quick-presets-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 0.42rem;
+  padding-bottom: 0.35rem;
+  margin-bottom: 0.85rem;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.quick-presets-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.preset-chip {
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--text-secondary);
+  border-radius: var(--radius-pill);
+  padding: 0.38rem 0.75rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.14s var(--ease-spring), background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.preset-chip:hover {
+  background: rgba(139, 92, 246, 0.18);
+  border-color: rgba(139, 92, 246, 0.45);
+  color: #fff;
+}
+
+.preset-chip:active {
+  transform: scale(0.95);
+}
+
+.mp-chips-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+.mp-chip {
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-secondary);
+  border-radius: 12px;
+  padding: 0.46rem 0.55rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s var(--ease-spring);
+}
+
+.mp-chip.active {
+  background: rgba(139, 92, 246, 0.24);
+  border-color: rgba(139, 92, 246, 0.65);
+  color: #fff;
+}
+
+.mp-chip[data-mp="Yape"].active {
+  background: rgba(147, 51, 234, 0.28);
+  border-color: rgba(192, 132, 252, 0.75);
+  color: #f3e8ff;
+}
+
+.mp-chip[data-mp="Plin"].active {
+  background: rgba(20, 184, 166, 0.24);
+  border-color: rgba(45, 212, 191, 0.7);
+  color: #ccfbf1;
+}
+
+.mp-chip[data-mp="Efectivo"].active {
+  background: rgba(48, 209, 88, 0.2);
+  border-color: rgba(48, 209, 88, 0.6);
+  color: #dcfce7;
+}
+
+.mp-chip[data-mp="Crédito"].active {
+  background: rgba(255, 159, 10, 0.22);
+  border-color: rgba(255, 159, 10, 0.65);
+  color: #fef3c7;
+}
+
+.mp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.46rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+}
+
+.mp-badge.yape { background: rgba(147, 51, 234, 0.24); color: #e9d5ff; }
+.mp-badge.plin { background: rgba(20, 184, 166, 0.22); color: #99f6e4; }
+.mp-badge.efectivo { background: rgba(48, 209, 88, 0.18); color: #86efac; }
+.mp-badge.credito { background: rgba(255, 159, 10, 0.2); color: #fde68a; }
+.mp-badge.debito { background: rgba(50, 173, 230, 0.2); color: #bae6fd; }
+
+.ch-friends-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.ch-friend-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1.5fr) minmax(85px, 1fr) minmax(95px, 1fr) auto;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.chanchita-preview-box {
+  padding: 0.85rem 1rem;
+  border-radius: 14px;
+  background: rgba(139, 92, 246, 0.1);
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  color: #e9d5ff;
+  font-size: 0.86rem;
+  margin-bottom: 0.9rem;
+}
+
+.card-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  align-items: stretch !important;
+}
+
+.card-installments-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.installment-mini-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.debt-card-col {
+  flex-direction: column;
+  align-items: stretch !important;
+  gap: 0.55rem;
+}
+
+.debt-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.debt-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  justify-content: flex-end;
+}
+
+@media (max-width: 919px) {
+  .peru-insights-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .ch-friend-row {
+    grid-template-columns: 1fr 1fr auto;
+  }
+  .ch-friend-row .ch-f-tel {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

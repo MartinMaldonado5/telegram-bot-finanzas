@@ -66,6 +66,7 @@ func Init(dbPath string) (*sql.DB, error) {
 		fecha_registro TEXT NOT NULL,
 		moneda_original TEXT NOT NULL DEFAULT 'PEN',
 		monto_original REAL,
+		medio_pago TEXT NOT NULL DEFAULT 'Efectivo',
 		media_hash TEXT,
 		deleted_at TEXT
 	);
@@ -84,6 +85,7 @@ func Init(dbPath string) (*sql.DB, error) {
 		fecha_registro TEXT NOT NULL,
 		moneda_original TEXT NOT NULL DEFAULT 'PEN',
 		monto_original REAL,
+		medio_pago TEXT NOT NULL DEFAULT 'Efectivo',
 		media_hash TEXT,
 		deleted_at TEXT NOT NULL,
 		deletion_reason TEXT NOT NULL DEFAULT 'user'
@@ -95,10 +97,89 @@ func Init(dbPath string) (*sql.DB, error) {
 		user_id TEXT NOT NULL DEFAULT '',
 		persona TEXT NOT NULL,
 		monto REAL NOT NULL,
+		monto_inicial REAL,
+		moneda TEXT NOT NULL DEFAULT 'PEN',
 		tipo TEXT NOT NULL CHECK(tipo IN ('debo', 'me_deben')),
 		descripcion TEXT NOT NULL DEFAULT '',
+		fecha_limite TEXT NOT NULL DEFAULT '',
+		telefono TEXT NOT NULL DEFAULT '',
+		grupo_chanchita TEXT NOT NULL DEFAULT '',
 		fecha_registro TEXT NOT NULL,
-		activo INTEGER NOT NULL DEFAULT 1
+		activo INTEGER NOT NULL DEFAULT 1,
+		ultimo_aviso TEXT NOT NULL DEFAULT ''
+	);
+
+	CREATE TABLE IF NOT EXISTS debt_payments (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL DEFAULT '',
+		debt_id TEXT NOT NULL REFERENCES debts(id) ON DELETE CASCADE,
+		monto REAL NOT NULL CHECK(monto > 0),
+		medio_pago TEXT NOT NULL DEFAULT 'Yape',
+		fecha TEXT NOT NULL,
+		nota TEXT NOT NULL DEFAULT '',
+		transaction_id TEXT,
+		created_at TEXT NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS budgets (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL DEFAULT '',
+		categoria TEXT NOT NULL,
+		monto_limite REAL NOT NULL CHECK(monto_limite > 0),
+		periodo TEXT NOT NULL DEFAULT 'mensual' CHECK(periodo IN ('mensual', 'quincenal', 'semanal')),
+		alerta_enviada_periodo TEXT NOT NULL DEFAULT '',
+		updated_at TEXT NOT NULL,
+		UNIQUE(user_id, categoria, periodo)
+	);
+
+	CREATE TABLE IF NOT EXISTS savings_goals (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL DEFAULT '',
+		kind TEXT NOT NULL DEFAULT 'meta' CHECK(kind IN ('meta', 'junta')),
+		nombre TEXT NOT NULL,
+		monto_objetivo REAL NOT NULL CHECK(monto_objetivo > 0),
+		monto_actual REAL NOT NULL DEFAULT 0,
+		cuota_periodica REAL NOT NULL DEFAULT 0,
+		frecuencia TEXT NOT NULL DEFAULT 'mensual',
+		moneda TEXT NOT NULL DEFAULT 'PEN',
+		fecha_objetivo TEXT NOT NULL DEFAULT '',
+		proxima_fecha TEXT NOT NULL DEFAULT '',
+		turno_junta INTEGER NOT NULL DEFAULT 0,
+		total_participantes INTEGER NOT NULL DEFAULT 0,
+		notas TEXT NOT NULL DEFAULT '',
+		activo INTEGER NOT NULL DEFAULT 1,
+		ultimo_aviso TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS credit_cards (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL DEFAULT '',
+		nombre TEXT NOT NULL,
+		banco TEXT NOT NULL DEFAULT '',
+		linea_credito REAL NOT NULL DEFAULT 0,
+		dia_cierre INTEGER NOT NULL CHECK(dia_cierre BETWEEN 1 AND 31),
+		dia_pago INTEGER NOT NULL CHECK(dia_pago BETWEEN 1 AND 31),
+		moneda TEXT NOT NULL DEFAULT 'PEN',
+		activo INTEGER NOT NULL DEFAULT 1,
+		ultimo_aviso_pago TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS card_installments (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL DEFAULT '',
+		card_id TEXT NOT NULL REFERENCES credit_cards(id) ON DELETE CASCADE,
+		descripcion TEXT NOT NULL,
+		monto_total REAL NOT NULL CHECK(monto_total > 0),
+		moneda TEXT NOT NULL DEFAULT 'PEN',
+		cuotas_totales INTEGER NOT NULL CHECK(cuotas_totales >= 1),
+		cuotas_pagadas INTEGER NOT NULL DEFAULT 0,
+		monto_cuota REAL NOT NULL CHECK(monto_cuota > 0),
+		fecha_compra TEXT NOT NULL,
+		activo INTEGER NOT NULL DEFAULT 1,
+		created_at TEXT NOT NULL
 	);
 
 	CREATE TABLE IF NOT EXISTS reminders (
@@ -217,9 +298,9 @@ func Init(dbPath string) (*sql.DB, error) {
 	}
 
 	migrations := map[string]map[string]string{
-		"transactions":               {"user_id": "TEXT NOT NULL DEFAULT ''", "deleted_at": "TEXT"},
-		"deleted_transactions":       {"user_id": "TEXT NOT NULL DEFAULT ''"},
-		"debts":                      {"user_id": "TEXT NOT NULL DEFAULT ''"},
+		"transactions":               {"user_id": "TEXT NOT NULL DEFAULT ''", "deleted_at": "TEXT", "medio_pago": "TEXT NOT NULL DEFAULT 'Efectivo'"},
+		"deleted_transactions":       {"user_id": "TEXT NOT NULL DEFAULT ''", "medio_pago": "TEXT NOT NULL DEFAULT 'Efectivo'"},
+		"debts":                      {"user_id": "TEXT NOT NULL DEFAULT ''", "monto_inicial": "REAL", "moneda": "TEXT NOT NULL DEFAULT 'PEN'", "fecha_limite": "TEXT NOT NULL DEFAULT ''", "telefono": "TEXT NOT NULL DEFAULT ''", "grupo_chanchita": "TEXT NOT NULL DEFAULT ''", "ultimo_aviso": "TEXT NOT NULL DEFAULT ''"},
 		"reminders":                  {"user_id": "TEXT NOT NULL DEFAULT ''"},
 		"subscriptions":              {"user_id": "TEXT NOT NULL DEFAULT ''"},
 		"subscription_payments":      {"user_id": "TEXT NOT NULL DEFAULT ''", "source_message_id": "TEXT"},
@@ -265,6 +346,11 @@ func Init(dbPath string) (*sql.DB, error) {
 	CREATE INDEX IF NOT EXISTS idx_subscription_payments_user ON subscription_payments(user_id, subscription_id, paid_date DESC);
 	CREATE INDEX IF NOT EXISTS idx_chat_history_user ON chat_history(user_id, id DESC);
 	CREATE INDEX IF NOT EXISTS idx_pending_user ON pending_actions(user_id, id);
+	CREATE INDEX IF NOT EXISTS idx_debt_payments_debt ON debt_payments(user_id, debt_id, created_at DESC);
+	CREATE INDEX IF NOT EXISTS idx_budgets_user ON budgets(user_id, periodo);
+	CREATE INDEX IF NOT EXISTS idx_savings_goals_user ON savings_goals(user_id, activo, kind);
+	CREATE INDEX IF NOT EXISTS idx_credit_cards_user ON credit_cards(user_id, activo);
+	CREATE INDEX IF NOT EXISTS idx_card_installments_card ON card_installments(user_id, card_id, activo);
 	CREATE UNIQUE INDEX IF NOT EXISTS idx_pending_subscription_source
 		ON pending_actions(chat_id, source_message_id, source_action_key)
 		WHERE action_type = 'subscription_create' AND source_message_id IS NOT NULL AND source_action_key IS NOT NULL;
